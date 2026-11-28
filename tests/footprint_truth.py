@@ -95,7 +95,9 @@ def floored_spline_read(table, axes, fraction=0.1):
     return np.maximum(spline, fraction * linear)
 
 
-def assert_stellar_read(actual, table, source_grid, target_grid, *, where=None):
+def assert_stellar_read(
+    actual, table, source_grid, target_grid, *, where=None, table_error=0.0
+):
     """Assert a stellar map read equals the floored spline read to rounding.
 
     Tolerance basis: floating point. Per axis the SciPy reference subtracts
@@ -115,6 +117,9 @@ def assert_stellar_read(actual, table, source_grid, target_grid, *, where=None):
         source_grid: Native grid of ``table``.
         target_grid: Grid of ``actual``, in the unit of ``source_grid``.
         where: Boolean mask of the pixels to compare; None compares all.
+        table_error: Absolute error bound on every stored value of ``table``
+            relative to the true map (for example a quadrature error); it is
+            carried through the read with the absolute footprint matrices.
     """
     axes = axis_positions(source_grid, target_grid)
     table = np.asarray(table, dtype=float)
@@ -141,7 +146,8 @@ def assert_stellar_read(actual, table, source_grid, target_grid, *, where=None):
         ex, ey = (32 * host_eps * endpoint for endpoint in (ex, ey))
         propagation = ey @ abs_table @ abs_x.T + (abs_y + ey) @ abs_table @ ex.T
         magnitude = abs_y @ abs_table @ abs_x.T
-        return my @ table @ mx.T, propagation + (
+        carried = table_error * (abs_y @ np.ones_like(table) @ abs_x.T)
+        return my @ table @ mx.T, propagation + carried + (
             contraction + coordinate_ops * host_eps
         ) * magnitude
 

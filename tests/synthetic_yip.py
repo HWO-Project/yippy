@@ -69,6 +69,9 @@ OCCULTER_S0_LOD = 2.0
 # offset the large finite contrast sentinel.
 OCCULTER_FLOOR = 1e-6
 DIAMS_LOD = (0.0, 0.1, 0.2)
+# Disk-averaged tails are flushed below this, so that no weighted sum lands in
+# the float32 subnormal range, which the reader rejects.
+FLUSH_BELOW = 1e-30
 
 
 @dataclass(frozen=True)
@@ -179,6 +182,8 @@ def write_synthetic_yip(
     ring_azimuths_deg: tuple[float, ...] = (0.0, 30.0, 60.0, 90.0),
     *,
     header_overrides=None,
+    disk_stellar: bool = False,
+    disk_diameter_scale: float = 1.0,
 ) -> SyntheticYIP:
     """Write a five-file package and return the constants that describe it.
 
@@ -210,6 +215,11 @@ def write_synthetic_yip(
         header_overrides: Mapping from product names to FITS cards. Values may be
             (value, comment) pairs or None to remove a card. Applied to the written
             files so omitted cards stay absent even when the writer requires them.
+        disk_stellar: write each stellar map as the average of the off-axis PSF
+            over a uniform disk of its diameter, instead of the constant map.
+        disk_diameter_scale: factor on the diameter actually averaged over
+            (the diameters labelled in the file are unchanged); 1 is the
+            consistent package.
 
     Returns:
         A :class:`SyntheticYIP` describing what was written.
@@ -252,12 +262,14 @@ def write_synthetic_yip(
     if occulter_shape not in ("exp", "rational"):
         raise ValueError("occulter_shape must be 'exp' or 'rational'")
 
-    separations = np.hypot(offsets[:, 0], offsets[:, 1])
-    if occulter_shape == "rational":
-        rise = separations**2 / (separations**2 + occulter_s0_lod**2)
-    else:
-        rise = 1.0 - np.exp(-((separations / occulter_s0_lod) ** 2))
-    occulter = occulter_floor + (1.0 - occulter_floor) * rise
+    def _occulter(separation):
+        if occulter_shape == "rational":
+            rise = separation**2 / (separation**2 + occulter_s0_lod**2)
+        else:
+            rise = 1.0 - np.exp(-((separation / occulter_s0_lod) ** 2))
+        return occulter_floor + (1.0 - occulter_floor) * rise
+
+    occulter = _occulter(np.hypot(offsets[:, 0], offsets[:, 1]))
     psfs = np.stack(
         [
             _gaussian_psf(npix, pixscale, center, x, y, psf_sigma_lod, psf_flux * t_occ)
@@ -268,6 +280,18 @@ def write_synthetic_yip(
     # constant, so core mean intensity has an exact expected value.
     diams = np.array(DIAMS_LOD, dtype=np.float64)
     stellar = np.full((len(diams), npix, npix), stellar_level, dtype=np.float64)
+    if disk_stellar:
+        # The callable form: the writer averages it over each disk.
+        def stellar(x, y):
+            x, y = disk_diameter_scale * x, disk_diameter_scale * y
+            t_occ = _occulter(np.hypot(x, y))
+            psf = _gaussian_psf(
+                npix, pixscale, center, x, y, psf_sigma_lod, psf_flux * t_occ
+            )
+            # Tail values near the float32 normal range are rejected by the reader
+            # in the single-precision lane; they are far below the peak.
+            return np.where(psf < FLUSH_BELOW, 0.0, psf)
+
     xx, yy = _grids(npix, pixscale, center)
     radius = np.sqrt(xx**2 + yy**2)
     sky = 1.0 - np.exp(-((radius / sky_trans_r0) ** 2))
