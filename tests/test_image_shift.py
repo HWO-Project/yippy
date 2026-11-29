@@ -40,10 +40,6 @@ def _psf(coro, grid, shift, x_lod=1.0):
     return result.image.data[0]
 
 
-def _pixel(detector):
-    return detector[0].step
-
-
 def test_none_and_zero_shift_are_the_unshifted_read(coro, detector):
     """Fails if the keyword alters the read when None or zero.
 
@@ -52,13 +48,13 @@ def test_none_and_zero_shift_are_the_unshifted_read(coro, detector):
     """
     grid = detector[1]
     base = _psf(coro, grid, {})
-    np.testing.assert_array_equal(_psf(coro, grid, {"shift_arcsec": None}), base)
-    zero = _psf(coro, grid, {"shift_arcsec": jnp.zeros(2)})
+    np.testing.assert_array_equal(_psf(coro, grid, {"shift_pix": None}), base)
+    zero = _psf(coro, grid, {"shift_pix": jnp.zeros(2)})
     atol = 8 * np.finfo(base.dtype).eps * float(base.max())
     np.testing.assert_allclose(zero, base, rtol=0, atol=atol)
     star = coro.stellar_map(WAVELENGTH_NM, 0.0, grid=grid)
     np.testing.assert_array_equal(
-        coro.stellar_map(WAVELENGTH_NM, 0.0, grid=grid, shift_arcsec=None).data,
+        coro.stellar_map(WAVELENGTH_NM, 0.0, grid=grid, shift_pix=None).data,
         star.data,
     )
 
@@ -67,17 +63,17 @@ def test_none_and_zero_shift_are_the_unshifted_read(coro, detector):
 def test_shift_gradient_matches_central_difference(coro, detector):
     """Fails if the derivative with respect to the shift is wrong.
 
-    Truth: central difference of the same scalar, step 1e-6 arcsec (about
-    1e-4 of a pixel); truncation error ~h^2 f''' is under 1e-8 relative for
+    Truth: central difference of the same scalar, step 1e-6 pixel;
+    truncation error ~h^2 f''' is under 1e-8 relative for
     a 1.4 lambda/D wide PSF; tolerance 1e-5 relative.
     """
     _, grid = detector
     weights = jnp.asarray(np.random.default_rng(4).normal(size=(N, N)))
 
     def scalar(shift):
-        return jnp.sum(weights * _psf(coro, grid, {"shift_arcsec": shift}))
+        return jnp.sum(weights * _psf(coro, grid, {"shift_pix": shift}))
 
-    shift = jnp.array([0.4, -0.3]) * _pixel(detector)
+    shift = jnp.array([0.4, -0.3])
     gradient = jax.grad(scalar)(shift)
     h = 1e-6
     for axis in range(2):
@@ -98,13 +94,12 @@ def test_one_compile_and_vmap_equals_loop(coro, detector):
     @eqx.filter_jit
     def render(coro, shift):
         traces.append(1)
-        return _psf(coro, grid, {"shift_arcsec": shift})
+        return _psf(coro, grid, {"shift_pix": shift})
 
-    px = _pixel(detector)
-    shifts = jnp.array([[0.0, 0.0], [0.3 * px, -0.2 * px], [-1.5 * px, 2.2 * px]])
+    shifts = jnp.array([[0.0, 0.0], [0.3, -0.2], [-1.5, 2.2]])
     loop = jnp.stack([render(coro, s) for s in shifts])
     assert len(traces) == 1
-    batched = jax.vmap(lambda s: _psf(coro, grid, {"shift_arcsec": s}))(shifts)
+    batched = jax.vmap(lambda s: _psf(coro, grid, {"shift_pix": s}))(shifts)
     atol = 64 * np.finfo(loop.dtype).eps * float(loop.max())
     np.testing.assert_allclose(batched, loop, rtol=0, atol=atol)
 
@@ -120,11 +115,8 @@ def test_whole_pixel_shift_rolls_the_offset_source_toward_plus_x(coro, detector)
     rises by two.
     """
     _, grid = detector
-    px = _pixel(detector)
     base = np.asarray(_psf(coro, grid, {}))
-    shifted = np.asarray(
-        _psf(coro, grid, {"shift_arcsec": jnp.array([2 * px, -1 * px])})
-    )
+    shifted = np.asarray(_psf(coro, grid, {"shift_pix": jnp.array([2.0, -1.0])}))
     tol = (2e-12 if base.dtype == np.float64 else 2e-5) * base.max()
     rolled = np.roll(base, (-1, 2), axis=(0, 1))
     inner = (slice(MARGIN, -MARGIN),) * 2
@@ -133,7 +125,29 @@ def test_whole_pixel_shift_rolls_the_offset_source_toward_plus_x(coro, detector)
     peak_col = np.unravel_index(shifted.argmax(), shifted.shape)[1]
     assert peak_col == np.unravel_index(base.argmax(), base.shape)[1] + 2
     # The star is read on the same grid with the same shift.
-    star = coro.stellar_map(
-        WAVELENGTH_NM, 0.0, grid=grid, shift_arcsec=jnp.array([2 * px, 0.0])
+    star = coro.stellar_map(WAVELENGTH_NM, 0.0, grid=grid)
+    star_shifted = coro.stellar_map(
+        WAVELENGTH_NM, 0.0, grid=grid, shift_pix=jnp.array([2.0, 0.0])
     )
-    assert star.data.shape == (N, N)
+    sky = coro.uniform_sky_map(WAVELENGTH_NM, grid=grid)
+    sky_shifted = coro.uniform_sky_map(
+        WAVELENGTH_NM, grid=grid, shift_pix=jnp.array([2.0, 0.0])
+    )
+    for plain, moved in ((star, star_shifted), (sky, sky_shifted)):
+        reference = np.roll(np.asarray(plain.data), 2, axis=1)
+        tol = (2e-12 if base.dtype == np.float64 else 2e-5) * reference.max()
+        np.testing.assert_allclose(
+            np.asarray(moved.data)[inner], reference[inner], rtol=0, atol=tol
+        )
+
+
+def test_shift_needs_a_grid_and_a_pair(coro, detector):
+    """Fails if a shift is accepted without a grid or with the wrong shape."""
+    with pytest.raises(ValueError, match="needs a grid"):
+        coro.stellar_map(WAVELENGTH_NM, 0.0, shift_pix=jnp.zeros(2))
+    with pytest.raises(ValueError, match="needs a grid"):
+        coro.source_psfs(
+            WAVELENGTH_NM, jnp.array([1.0]), jnp.array([0.0]), shift_pix=jnp.zeros(2)
+        )
+    with pytest.raises(ValueError, match="shape"):
+        coro.stellar_map(WAVELENGTH_NM, 0.0, grid=detector[1], shift_pix=jnp.zeros(3))
