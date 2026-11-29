@@ -31,7 +31,13 @@ from optixstuff.coronagraph import (
     SourcePSFs,
     on_grid,
 )
-from optixstuff.grids import Image, Measure, PixelGrid, coverage
+from optixstuff.grids import (
+    Image,
+    Measure,
+    PixelGrid,
+    coverage,
+    require_grid_for_shift,
+)
 from optixstuff.performance import RING_RULE, PerformanceCurves, SampledProfile
 from optixstuff.pupil import SimplePupil
 from optixstuff.spectral import Band, same_wavelength
@@ -463,23 +469,27 @@ class Coronagraph(AbstractTableCoronagraph):
             separation_lod = separation_lod * like(ratio, separation_lod)
         return profile.evaluate(separation_lod)
 
-    def uniform_sky_map(self, wavelength_nm, *, grid: PixelGrid) -> Image:
+    def uniform_sky_map(
+        self, wavelength_nm, *, grid: PixelGrid, shift_pix=None
+    ) -> Image:
         """Return dimensionless transmission at the requested pixel centers.
 
         Args:
             wavelength_nm: Wavelength in nm. The fixed table ignores it.
             grid: Grid on which to sample the transmission.
+            shift_pix: Optional (columns, rows) displacement on ``grid`` in pixels.
 
         Returns:
             The intensive transmission image on ``grid``.
         """
         sky = self.sky_trans
         geometry = (grid.basis, getattr(grid.orientation, "pa_y_deg", None))
-        if grid is sky.grid or (
-            not any(map(is_traced, jax.tree.leaves(geometry))) and grid == sky.grid
+        if shift_pix is None and (
+            grid is sky.grid
+            or (not any(map(is_traced, jax.tree.leaves(geometry))) and grid == sky.grid)
         ):
             return sky
-        return super().uniform_sky_map(wavelength_nm, grid=grid)
+        return super().uniform_sky_map(wavelength_nm, grid=grid, shift_pix=shift_pix)
 
     def off_axis_psf(self, wavelength_nm, separation_lod, grid: PixelGrid) -> Image:
         """Return cell-integrated source fractions for a source along +x.
@@ -559,7 +569,9 @@ class Coronagraph(AbstractTableCoronagraph):
             reconstruction=STELLAR_RECONSTRUCTION,
         )
 
-    def stellar_map(self, wavelength_nm, stellar_diameter_lod, *, grid=None):
+    def stellar_map(
+        self, wavelength_nm, stellar_diameter_lod, *, grid=None, shift_pix=None
+    ):
         """Per-pixel stellar fraction on grid, using the stellar product's frame.
 
         The native map holds point samples of the intensity. On a grid each
@@ -571,13 +583,18 @@ class Coronagraph(AbstractTableCoronagraph):
             wavelength_nm: Wavelength in nm. This product returns its fixed table.
             stellar_diameter_lod: Angular diameter of the star in lambda/D.
             grid: Grid the Image is returned on; None keeps the native samples.
+            shift_pix: Optional (columns, rows) displacement of the image on
+                ``grid`` in pixels; may be traced. Needs ``grid``.
 
         Returns:
             Stellar flux fraction per pixel, or the native density when ``grid``
             is None.
         """
         image = self._native_stellar_map(stellar_diameter_lod)
-        return image if grid is None else stellar_on_grid(image, grid)
+        require_grid_for_shift(grid, shift_pix)
+        return (
+            image if grid is None else stellar_on_grid(image, grid, shift_pix=shift_pix)
+        )
 
     def _native_source_psfs(self, x_lod, y_lod):
         if hasattr(x_lod, "unit") or hasattr(y_lod, "unit"):
@@ -859,7 +876,7 @@ class SceneCoronagraph(Coronagraph, AbstractSceneCoronagraph):
         """
         return SceneCoronagraph(self, (*self.operators, *operators))
 
-    def render_scene(self, scene, wavelength_nm, *, grid):
+    def render_scene(self, scene, wavelength_nm, *, grid, shift_pix=None):
         """Sum native flux through the operators and sample the detector.
 
         ``scene`` is a cell-integral image, on ``scene_grid`` or resampled onto
@@ -875,11 +892,17 @@ class SceneCoronagraph(Coronagraph, AbstractSceneCoronagraph):
                 ``scene_grid`` or resampled onto it.
             wavelength_nm: Wavelength in nm. It is not used by this fixed product.
             grid: Detector grid onto which the summed image is sampled.
+            shift_pix: Must be None; the operator render takes no image shift yet.
 
         Returns:
             The finite image on ``grid`` and a flag indicating whether all lit
             cells are supported.
+
+        Raises:
+            NotImplementedError: If ``shift_pix`` is given.
         """
+        if shift_pix is not None:
+            raise NotImplementedError("the scene render takes no shift_pix yet")
         if scene.measure != Measure.integral() or scene.data.ndim != 2:
             raise ValueError("scene must be a two-dimensional cell-integral Image")
         source = self.scene_grid
