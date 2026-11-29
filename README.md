@@ -28,6 +28,8 @@ performance records belong to optixstuff.
 pip install yippy
 ```
 
+Upgrading from yippy 4.x: see the [migration guide](docs/migration.md).
+
 ## Quick start
 
 This example needs a user-supplied YIP directory. Source offsets, separations,

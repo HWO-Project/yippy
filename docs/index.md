@@ -47,6 +47,7 @@ azimuthal_averaging.md
 circle_reader_accuracy.md
 benchmarking.md
 sinc-delivery.md
+migration.md
 ```
 
 ```{toctree}
