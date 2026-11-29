@@ -7,6 +7,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from hwoutils.leaves import as_float_leaf
 from hwoutils.memory import MemoryLimit
 from hwoutils.numerics import roundoff
 from optixstuff.grids import Image, Measure
@@ -194,7 +195,7 @@ def test_refusal_is_the_shared_memory_limit():
 class _Gain(AbstractSceneOperator):
     """A stand-in operator: the flux scaled, valid or not as configured."""
 
-    gain: float
+    gain: jax.Array = eqx.field(converter=as_float_leaf)
     ok: bool = eqx.field(static=True, default=True)
 
     def render(self, flux, grid):
