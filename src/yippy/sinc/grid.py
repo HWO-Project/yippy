@@ -272,8 +272,10 @@ class SampledGrid(eqx.Module):
 
     Attributes:
         intensity: Stored values, shape (product, sy, sx, row, column), in the
-            delivered units, float32 or float64, a bulk leaf that keeps the
-            delivered precision where the process supports it.
+            delivered units, float32 or float64, a bulk leaf: a float32
+            delivery stays float32, and a float64 delivery is rounded once to
+            the working precision of the process. A prefiltered reader builds
+            its coefficients in float64 from these stored samples.
         source: Source-node pixel grid, in lambda/D.
         products: Products the samples belong to.
         reflection: Reflection declaration.
