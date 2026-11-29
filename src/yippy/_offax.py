@@ -238,7 +238,6 @@ class OffAx:
                 ),
                 x.to_value(u.pix),
                 y.to_value(u.pix),
-                dtype=np.float64,
                 what="pixel_to_unit",
             )
         else:
@@ -257,7 +256,6 @@ class OffAx:
                             if axis == "y"
                             else self.grid.center_y,
                             axis,
-                            dtype=np.float64,
                             what="pixel_to_unit",
                         )
                     elif value.unit == lod:

@@ -168,7 +168,6 @@ def plot_residual(
     x, y = host_build(
         lambda pixels: tuple(np.asarray(v) for v in pixels.coordinates()),
         grid,
-        dtype=np.float64,
         what="display coordinates",
     )
 

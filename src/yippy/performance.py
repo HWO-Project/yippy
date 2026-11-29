@@ -108,7 +108,6 @@ def _iter_xaxis_positions(coro: _YIPData):
             lambda a, b: tuple(float(v) for v in coro.offax.grid.unit_to_pixel(a, b)),
             x_lod_val,
             y_lod_val,
-            dtype=np.float64,
             what="unit_to_pixel",
         )
         yield _OffAxisPosition(separation=r, image=planet_image, px=px, py=py)

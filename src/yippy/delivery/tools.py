@@ -591,7 +591,6 @@ def main(argv=None):
                 args.directory,
                 args.product,
                 args.level,
-                dtype=np.float64,
                 what="yippy-sinc validate",
             )
             print(

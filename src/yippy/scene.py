@@ -276,9 +276,7 @@ def _blend_plan(backend, grid, valid, itemsize):
         return xs, ys, parts
 
     # The plan is a host float64 table; the operator narrows it once on upload.
-    xs, ys, parts = host_build(
-        read_all, backend, grid, dtype=np.float64, what="the blend plan"
-    )
+    xs, ys, parts = host_build(read_all, backend, grid, what="the blend plan")
     node, weight, shift_x, shift_y = (
         np.concatenate(c) for c in zip(*parts, strict=True)
     )

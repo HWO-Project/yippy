@@ -467,7 +467,6 @@ def _symmetry_checks(cube, lattice, products, reflection, checks):
     coordinates = host_build(
         lambda pixels: np.asarray(pixels.coordinates()),
         products.pixels,
-        dtype=np.float64,
         what="detector coordinates",
     )
     declared = (
