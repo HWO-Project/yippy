@@ -7,7 +7,7 @@ import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
-from hwoutils.leaves import canonical
+from hwoutils.leaves import as_bulk_leaf, as_float_leaf, canonical
 from hwoutils.precision import like
 from lod_unit import lod
 from optixstuff.grids import Measure, PixelGrid
@@ -64,9 +64,9 @@ class DeliveryBackend(eqx.Module):
         type: Backend type tag; ``"sinc"`` for this backend.
     """
 
-    training_nodes: jax.Array | None
+    training_nodes: jax.Array | None = eqx.field(converter=as_bulk_leaf)
     reader: Any
-    blend_nodes: jax.Array | None
+    blend_nodes: jax.Array | None = eqx.field(converter=as_bulk_leaf)
     blend_offsets: jax.Array | None
     x_offsets: jax.Array
     y_offsets: jax.Array
@@ -104,8 +104,8 @@ class DeliveryBackend(eqx.Module):
         full = delivery.manifest["layout"] == "full_rectangle" and (
             reader is None or requested == "auto"
         )
-        self.blend_nodes = jnp.asarray(delivery.nodes) if full else None
-        self.blend_offsets = jnp.asarray(delivery.offsets) if full else None
+        self.blend_nodes = as_bulk_leaf(delivery.nodes) if full else None
+        self.blend_offsets = as_float_leaf(delivery.offsets) if full else None
         if full and self.training_nodes is not None:
             self.blend_nodes = self.training_nodes
             self.blend_offsets = self.blend_offsets[order]
@@ -113,10 +113,10 @@ class DeliveryBackend(eqx.Module):
             delivery.origin_lod,
             np.array(delivery.manifest["source_spacing_lod"]),
         )
-        self.x_offsets = jnp.asarray(
+        self.x_offsets = as_float_leaf(
             origin[0] + spacing[0] * np.arange(delivery.shape_yx[1])
         )
-        self.y_offsets = jnp.asarray(
+        self.y_offsets = as_float_leaf(
             origin[1] + spacing[1] * np.arange(delivery.shape_yx[0])
         )
         self.conversion = delivery.conversion

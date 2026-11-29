@@ -1,5 +1,7 @@
 """Builders for sinc tests: synthetic deliveries, readers and band-limited truths."""
 
+from dataclasses import replace
+
 import jax
 import jax.numpy as jnp
 from optixstuff.grids import Frame, PixelGrid
@@ -9,6 +11,33 @@ from yippy.sinc.geometry import origin_xy, source_grid, spacing_xy
 from yippy.sinc.grid import MirrorCheckSet, Normalization, Reflection
 from yippy.sinc.kernel import PrefilteredKernelProfile
 from yippy.sinc.reader import Interpolator, PrefilteredReader
+
+
+class _Path:
+    """Records the attribute names a selector reads."""
+
+    def __init__(self, names=()):
+        self.names = names
+
+    def __getattr__(self, name):
+        return _Path((*self.names, name))
+
+
+def replace_at(tree, where, value):
+    """Replace the field ``where`` selects through the constructors.
+
+    Static fields, such as host tables, are not pytree nodes, so
+    ``eqx.tree_at`` cannot reach them; each level is rebuilt with
+    ``dataclasses.replace`` and its converters and checks run again.
+    """
+    names = where(_Path()).names
+
+    def rebuilt(node, names):
+        head, *rest = names
+        inner = value if not rest else rebuilt(getattr(node, head), rest)
+        return replace(node, **{head: inner})
+
+    return rebuilt(tree, names)
 
 
 def analytic(source, asymmetric=False, shape=(8, 6)):

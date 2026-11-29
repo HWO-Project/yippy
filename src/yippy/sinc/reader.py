@@ -779,7 +779,7 @@ class PrefilteredReader(AbstractGridReader):
         self.design = design_record(designs)
         coefficients = jnp.asarray(
             build_coefficients(
-                grid.intensity,
+                np.asarray(grid.intensity),
                 designs,
                 storage_dtype=jnp.result_type(grid.intensity),
             )

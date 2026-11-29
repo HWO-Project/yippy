@@ -1,5 +1,6 @@
 """Immutable intensity products and host admission of complete source lattices."""
 
+import dataclasses
 import hashlib
 import math
 from dataclasses import replace
@@ -8,7 +9,7 @@ import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
-from hwoutils.leaves import as_float_leaf
+from hwoutils.leaves import HostTable, as_bulk_leaf, as_float_leaf
 from hwoutils.precision import float_dtype, host_build
 from optixstuff.grids import Measure, PixelGrid
 
@@ -37,10 +38,24 @@ from yippy.sinc.prefilter import design_grid, design_record, sampling_ratios
 
 
 def _host_float(value):
-    """Keep host declarations in binary64 independently of JAX availability."""
-    array = np.array(value, dtype=np.float64, copy=True)
-    array.setflags(write=False)
-    return array
+    """Hold a host declaration in binary64 independently of JAX availability.
+
+    A ``HostTable`` passes unchanged, so ``__check_init__`` refuses one built
+    at another precision.
+    """
+    return value if isinstance(value, HostTable) else HostTable(value, np.float64)
+
+
+def _host_image(value):
+    """Hold delivered check images on the host at their delivered precision.
+
+    Float32 and float64 values become a ``HostTable``; any other array is
+    left for ``__check_init__`` to refuse with its dtype.
+    """
+    if isinstance(value, HostTable):
+        return value
+    array = np.asarray(value)
+    return HostTable(array) if array.dtype in (np.float32, np.float64) else array
 
 
 class Normalization(eqx.Module):
@@ -57,8 +72,10 @@ class Normalization(eqx.Module):
     """
 
     reference: str = eqx.field(static=True)
-    photon_conversion: np.ndarray = eqx.field(converter=_host_float)
-    reference_uncertainty_fraction: np.ndarray = eqx.field(converter=_host_float)
+    photon_conversion: HostTable = eqx.field(static=True, converter=_host_float)
+    reference_uncertainty_fraction: HostTable = eqx.field(
+        static=True, converter=_host_float
+    )
     included_factors: tuple[str, ...] = eqx.field(static=True)
     provenance_id: str = eqx.field(static=True)
 
@@ -130,11 +147,11 @@ class Products(eqx.Module):
     pixels: PixelGrid
     normalization: Normalization
     kind: str = eqx.field(static=True)
-    wavelength_nm: np.ndarray = eqx.field(converter=_host_float)
-    limits_nm: np.ndarray = eqx.field(converter=_host_float)
-    sampling_min_nm: np.ndarray = eqx.field(converter=_host_float)
-    campaign_sampling_min_nm: np.ndarray = eqx.field(converter=_host_float)
-    support_extent_xy: np.ndarray = eqx.field(converter=_host_float)
+    wavelength_nm: HostTable = eqx.field(static=True, converter=_host_float)
+    limits_nm: HostTable = eqx.field(static=True, converter=_host_float)
+    sampling_min_nm: HostTable = eqx.field(static=True, converter=_host_float)
+    campaign_sampling_min_nm: HostTable = eqx.field(static=True, converter=_host_float)
+    support_extent_xy: HostTable = eqx.field(static=True, converter=_host_float)
     support_evidence: I32 = eqx.field(converter=jnp.asarray)
     support_source_ids: tuple[str, ...] = eqx.field(static=True)
     premises: Premises
@@ -226,8 +243,10 @@ class Reflection(eqx.Module):
     evidence: I32 = eqx.field(converter=jnp.asarray)
     check_report_id: str = eqx.field(static=True)
     check_passed: Boolean = eqx.field(converter=jnp.asarray)
-    tolerance: np.ndarray = eqx.field(
-        default_factory=lambda: _host_float(MIRROR_TOLERANCE), converter=_host_float
+    tolerance: HostTable = eqx.field(
+        static=True,
+        default_factory=lambda: _host_float(MIRROR_TOLERANCE),
+        converter=_host_float,
     )
 
     def __check_init__(self):
@@ -253,8 +272,8 @@ class SampledGrid(eqx.Module):
 
     Attributes:
         intensity: Stored values, shape (product, sy, sx, row, column), in the
-            delivered units, float32 or float64. Samples for a prefiltered
-            reader stay on the host at delivered precision until filtering.
+            delivered units, float32 or float64, a bulk leaf that keeps the
+            delivered precision where the process supports it.
         source: Source-node pixel grid, in lambda/D.
         products: Products the samples belong to.
         reflection: Reflection declaration.
@@ -265,13 +284,13 @@ class SampledGrid(eqx.Module):
             "prefiltered_coefficients".
     """
 
-    intensity: jax.Array | np.ndarray
+    intensity: jax.Array = eqx.field(converter=as_bulk_leaf)
     source: PixelGrid
     products: Products
     reflection: Reflection
     receipt_id: str = eqx.field(static=True)
     _empirical_max_abs: RealArray = eqx.field(
-        default_factory=lambda: jnp.asarray(jnp.nan)
+        default_factory=lambda: np.nan, converter=as_float_leaf
     )
     _has_checks: bool = eqx.field(static=True, default=False)
     profile_id: str = eqx.field(static=True, default="")
@@ -307,10 +326,10 @@ class CheckSet(eqx.Module):
         target_id: Identifier of the error target.
     """
 
-    source_xy_lod: np.ndarray = eqx.field(converter=_host_float)
-    intensity: np.ndarray = eqx.field(converter=np.asarray)
+    source_xy_lod: HostTable = eqx.field(static=True, converter=_host_float)
+    intensity: HostTable = eqx.field(static=True, converter=_host_image)
     product_index: I32 = eqx.field(converter=jnp.asarray)
-    core_peak: np.ndarray = eqx.field(converter=_host_float)
+    core_peak: HostTable = eqx.field(static=True, converter=_host_float)
     provenance_id: str = eqx.field(static=True)
     reference_method_id: str = eqx.field(static=True)
     target_id: str = eqx.field(static=True)
@@ -351,9 +370,9 @@ class MirrorCheckSet(eqx.Module):
         provenance_id: Identifier of the provenance record.
     """
 
-    source_xy_lod: np.ndarray = eqx.field(converter=_host_float)
+    source_xy_lod: HostTable = eqx.field(static=True, converter=_host_float)
     indices_xy: I32 = eqx.field(converter=jnp.asarray)
-    intensity: np.ndarray = eqx.field(converter=np.asarray)
+    intensity: HostTable = eqx.field(static=True, converter=_host_image)
     product_index: I32 = eqx.field(converter=jnp.asarray)
     provenance_id: str = eqx.field(static=True)
 
@@ -379,6 +398,7 @@ class MirrorCheckSet(eqx.Module):
 
 
 def _positive(values):
+    values = np.asarray(values)
     return bool(np.all(np.isfinite(values) & (values > 0)))
 
 
@@ -426,7 +446,7 @@ def _metadata_reasons(products, reflection):
         or not norm.provenance_id
     ):
         reasons |= Reason.NORMALIZATION_UNSUPPORTED
-    uncertainty = norm.reference_uncertainty_fraction
+    uncertainty = np.asarray(norm.reference_uncertainty_fraction)
     if not bool(
         np.all(np.isnan(uncertainty) | (np.isfinite(uncertainty) & (uncertainty >= 0)))
     ):
@@ -489,16 +509,17 @@ def _symmetry_checks(cube, lattice, products, reflection, checks):
     else:
         if checks.intensity.shape[1:] != products.pixels.shape:
             raise ValueError("Mirror detector shape differs from samples")
+        images = np.asarray(checks.intensity)
         categories = [set() for _ in range(count)]
         valid_offsets, _, _ = offset_evidence(
-            checks.source_xy_lod,
+            np.asarray(checks.source_xy_lod),
             origin_xy(lattice),
             spacing_xy(lattice),
             checks.indices_xy,
         )
         valid = (
             valid_offsets
-            and bool(np.all(np.isfinite(checks.intensity) & (checks.intensity >= 0)))
+            and bool(np.all(np.isfinite(images) & (images >= 0)))
             and bool(np.all(np.isfinite(checks.source_xy_lod)))
             and bool(checks.provenance_id)
         )
@@ -601,11 +622,26 @@ def _axis_residuals(images, sources, coordinates, axis):
     return exact, np.where(positive, relative, np.nan)
 
 
+def _host_tables(value):
+    """Yield the host tables of a Module tree in field order."""
+    if isinstance(value, HostTable):
+        yield value
+    elif isinstance(value, eqx.Module):
+        for field in dataclasses.fields(value):
+            yield from _host_tables(getattr(value, field.name, None))
+    elif isinstance(value, (tuple, list)):
+        for item in value:
+            yield from _host_tables(item)
+
+
 def _digest(*values):
     digest = hashlib.sha256()
     for value in values:
         leaves, tree = jax.tree_util.tree_flatten(value)
         digest.update(str(tree).encode())
+        for table in _host_tables(value):
+            digest.update(str((table.shape, table.dtype.str)).encode())
+            digest.update(hashlib.sha256(table.values.tobytes()).digest())
         for leaf in leaves:
             if eqx.is_array(leaf):
                 digest.update(str((leaf.shape, leaf.dtype)).encode())
@@ -858,31 +894,20 @@ def admit_grid(
         provenance,
     )
     receipt = replace(receipt, identity=identity)
-    if prefiltered:
-        cube.setflags(write=False)
-        resident = cube
-    elif cube.dtype == np.float64 and float_dtype() == np.float32:
-        resident = as_float_leaf(cube)
-    else:
-        resident = jnp.asarray(cube)
     grid = SampledGrid(
-        resident, lattice, products, reflection, identity, profile_id=profile.identity
+        cube, lattice, products, reflection, identity, profile_id=profile.identity
     )
     if checks is not None:
         if checks.intensity.shape[1:] != products.pixels.shape:
             raise ValueError("Check detector shape differs from samples")
+        images, peaks = np.asarray(checks.intensity), np.asarray(checks.core_peak)
         valid = (
             checks.product_index.size > 0
             and all(
                 (checks.provenance_id, checks.reference_method_id, checks.target_id)
             )
-            and bool(np.all(np.isfinite(checks.intensity) & (checks.intensity >= 0)))
-            and bool(
-                np.all(
-                    np.isnan(checks.core_peak)
-                    | (np.isfinite(checks.core_peak) & (checks.core_peak > 0))
-                )
-            )
+            and bool(np.all(np.isfinite(images) & (images >= 0)))
+            and bool(np.all(np.isnan(peaks) | (np.isfinite(peaks) & (peaks > 0))))
         )
         if not valid:
             return Admission(None, receipt, int(Reason.DATA_INVALID))
@@ -921,12 +946,12 @@ def admit_grid(
             ),
         )
         grid = SampledGrid(
-            resident,
+            grid.intensity,
             lattice,
             products,
             reflection,
             identity,
-            jnp.asarray(empirical),
+            empirical,
             True,
             profile.identity,
         )
