@@ -3,9 +3,9 @@
 from dataclasses import replace
 
 import astropy.units as u
-import jax
 import numpy as np
 from astropy.units import Quantity
+from hwoutils.precision import host_build
 from lod_unit import lod
 from optixstuff.grids import (
     Frame,
@@ -232,26 +232,34 @@ class OffAx:
             and isinstance(y, Quantity)
             and x.unit == y.unit == u.pix
         ):
-            with jax.enable_x64():  # precision-ok: host pixel-pair transform
-                x, y = self.grid.pixel_to_unit(x.to_value(u.pix), y.to_value(u.pix))
-            x, y = np.asarray(x), np.asarray(y)
+            x, y = host_build(
+                lambda a, b: tuple(
+                    np.asarray(v) for v in self.grid.pixel_to_unit(a, b)
+                ),
+                x.to_value(u.pix),
+                y.to_value(u.pix),
+                dtype=np.float64,
+                what="pixel_to_unit",
+            )
         else:
             values = []
             for value, axis in ((x, "x"), (y, "y")):
                 if isinstance(value, Quantity):
                     if value.unit == u.pix:
-                        with (
-                            jax.enable_x64()  # precision-ok: host pixel-axis transform
-                        ):
-                            point = self.grid.pixel_to_unit(
-                                value.to_value(u.pix)
-                                if axis == "x"
-                                else self.grid.center_x,
-                                value.to_value(u.pix)
-                                if axis == "y"
-                                else self.grid.center_y,
-                            )
-                        value = np.asarray(getattr(point, axis))
+                        value = host_build(
+                            lambda a, b, name: np.asarray(
+                                getattr(self.grid.pixel_to_unit(a, b), name)
+                            ),
+                            value.to_value(u.pix)
+                            if axis == "x"
+                            else self.grid.center_x,
+                            value.to_value(u.pix)
+                            if axis == "y"
+                            else self.grid.center_y,
+                            axis,
+                            dtype=np.float64,
+                            what="pixel_to_unit",
+                        )
                     elif value.unit == lod:
                         value = value.to_value(lod)
                     else:

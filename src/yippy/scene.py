@@ -7,7 +7,7 @@ import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
-from hwoutils.precision import float_dtype, like
+from hwoutils.precision import float_dtype, host_build, like
 from scipy.fft import next_fast_len
 
 from ._jax_funcs import (
@@ -258,7 +258,8 @@ def _blend_plan(backend, grid, valid, itemsize):
     npix = backend.flat_psfs.shape[-1]
     out_shape = tuple(backend.flat_psfs.shape[-2:])
     xsym, ysym = bool(backend.x_symmetric), bool(backend.y_symmetric)
-    with jax.enable_x64():  # precision-ok: host plan fixes source shift groups
+
+    def read_all(backend, grid):
         xg, yg = grid.coordinates()
         xs, ys = np.asarray(xg, np.float64).ravel(), np.asarray(yg, np.float64).ravel()
         read = jax.jit(jax.vmap(_read_plan(backend)))
@@ -272,6 +273,12 @@ def _blend_plan(backend, grid, valid, itemsize):
             ]
             for i in range(0, xs.size, _PLAN_CHUNK)
         ]
+        return xs, ys, parts
+
+    # The plan is a host float64 table; the operator narrows it once on upload.
+    xs, ys, parts = host_build(
+        read_all, backend, grid, dtype=np.float64, what="the blend plan"
+    )
     node, weight, shift_x, shift_y = (
         np.concatenate(c) for c in zip(*parts, strict=True)
     )
