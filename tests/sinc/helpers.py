@@ -29,6 +29,12 @@ def replace_at(tree, where, value):
     Static fields, such as host tables, are not pytree nodes, so
     ``eqx.tree_at`` cannot reach them; each level is rebuilt with
     ``dataclasses.replace`` and its converters and checks run again.
+
+    Limits: ``where`` may only read attributes (no indexing or calls); every
+    level must be a dataclass Module whose ``__init__`` takes each field by
+    its name (the generated one, or a custom one with matching parameters);
+    and no field on the path may be called ``names``, which the selector
+    proxy uses itself.
     """
     names = where(_Path()).names
 
