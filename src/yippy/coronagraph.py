@@ -71,18 +71,6 @@ def _scene_flux(flux):
 _scene_flux.defjvps(lambda tangent, result, flux: tangent)
 
 
-def _jax_record(record):
-    """Preserve fitted coefficients while adopting the active floating dtype."""
-    return jax.tree.map(
-        lambda value: (
-            jnp.asarray(value, dtype=float_dtype())
-            if isinstance(value, np.ndarray) and np.issubdtype(value.dtype, np.floating)
-            else value
-        ),
-        record,
-    )
-
-
 def _stellar_exp(log_values):
     """Exponentiate with a zero tangent for the overflowing entries."""
     dtype = log_values.dtype
@@ -366,9 +354,8 @@ class Coronagraph(AbstractTableCoronagraph):
             self._stellar_linear_interp = _StellarLinearSpline(diams_lod, samples)
             log_samples = jnp.where(jnp.asarray(stellar.zero_pixels), 1, samples)
         self._stellar_ln_interp = _StellarLogSpline(diams_lod, jnp.log(log_samples))
-        records = tuple(host._prepare_record(rule) for rule in rules)
-        self._records = tuple(_jax_record(record) for record in records)
-        self.uniform_sky_profile = _jax_record(host.uniform_sky_profile)
+        self._records = tuple(host._prepare_record(rule) for rule in rules)
+        self.uniform_sky_profile = host.uniform_sky_profile
         self.sky_trans = host.sky_trans
 
     @property
@@ -456,10 +443,7 @@ class Coronagraph(AbstractTableCoronagraph):
             ratio = frame.lod_to_arcsec(
                 frame.reference_wavelength_nm
             ) / profile.frame.lod_to_arcsec(profile.frame.reference_wavelength_nm)
-            dtype = jnp.result_type(
-                profile.values, profile.separation_lod, *jax.tree.leaves(separation_lod)
-            )
-            separation_lod = jnp.asarray(separation_lod, dtype=dtype)
+            separation_lod = like(separation_lod, profile.values)
             separation_lod = separation_lod * like(ratio, separation_lod)
         return profile.evaluate(separation_lod)
 
@@ -636,7 +620,7 @@ class Coronagraph(AbstractTableCoronagraph):
             leakage_rule = self.leakage_rule
         leakage_rule = resolve_leakage_rule(leakage_rule, self._offaxis_backend.type)
         host = self._host_for_rule(rules[0], leakage_rule)
-        records = tuple(_jax_record(host._prepare_record(rule)) for rule in rules)
+        records = tuple(host._prepare_record(rule) for rule in rules)
         return eqx.tree_at(lambda c: c._records, self, records)
 
     def _host_for_rule(self, rule, leakage_rule):

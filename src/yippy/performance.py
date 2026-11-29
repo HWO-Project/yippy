@@ -181,7 +181,8 @@ def stellar_intensity_curves(
     grid = backend.stellar_grid
     radii = profile_radii(grid.shape, (grid.center_y, grid.center_x))
     knots = backend._stellar_ln_interp.x
-    nodes = like(radii * grid.step, knots)
+    # The profile's radii are a static host axis, in float64 at any precision.
+    nodes = np.asarray(radii, dtype=np.float64) * grid.step
     diameter = like(stellar_diameter_lod, knots)
     valid = (diameter >= 0) & (diameter <= knots[-1])
     image = (

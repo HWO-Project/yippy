@@ -4,6 +4,7 @@ Style activation and figure saving belong to the caller. Importing this module
 does not load eyepiece or Matplotlib or change the active style.
 """
 
+import numpy as np
 from optixstuff.performance import (
     DIAMETER_QUANTITIES,
     PerformanceCurves,
@@ -78,7 +79,7 @@ def plot_performance_curve(
         if values is not None or (metric is not None and metric != profile.quantity):
             raise ValueError("the sampled profile supplies its own quantity and values")
         metric = profile.quantity
-        separations, values = profile.separation_lod, profile.values
+        separations, values = np.asarray(profile.separation_lod), profile.values
     else:
         metric = "throughput" if metric is None else metric
         if isinstance(curves_or_separations, PerformanceCurves):
@@ -86,7 +87,7 @@ def plot_performance_curve(
                 raise ValueError(
                     f"select a metric stored in the record; got {metric!r}"
                 )
-            separations = curves_or_separations.separation_lod
+            separations = np.asarray(curves_or_separations.separation_lod)
             values = curves_or_separations.evaluate(
                 metric,
                 separations,
@@ -143,7 +144,7 @@ def plot_core_mean_intensity(profiles, *, ax=None, styles=None, line_kw=None):
         style = styles[str(diameter)]
         diameter_lod = float(getattr(diameter, "value", diameter))
         result = ep.plot.plot_radial(
-            profile.separation_lod,
+            np.asarray(profile.separation_lod),
             profile.values,
             ax=ax,
             label=f"Diameter = {diameter_lod:g} lambda/D",

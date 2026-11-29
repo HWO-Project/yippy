@@ -227,11 +227,11 @@ def test_explicit_floor_does_not_change_cached_contrast(tmp_path):
     assert np.all(
         cold.performance.evaluate("raw_contrast", SEPS, 0.0) < contrast_floor
     ), "floor must bind"
+    # A read takes the record's precision; the floor is compared at it.
+    read = seed.performance.evaluate("raw_contrast", SEPS, 0.0)
     np.testing.assert_array_equal(
-        np.maximum(
-            seed.performance.evaluate("raw_contrast", SEPS, 0.0), contrast_floor
-        ),
-        np.full_like(SEPS, contrast_floor),
+        np.maximum(read, read.dtype.type(contrast_floor)),
+        np.full(SEPS.shape, contrast_floor, dtype=read.dtype),
     )
     _assert_same_metrics(warm, cold, names=("raw_contrast",))
 

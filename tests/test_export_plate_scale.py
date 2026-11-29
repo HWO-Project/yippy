@@ -145,7 +145,9 @@ def test_export_names_separation_with_nonfinite_leakage(
     coro = unequal_product_grids
     record = coro.curves()
     axis = np.asarray(record.separation_lod)
-    levels = np.geomspace(1e-50, 1, axis.size)
+    # The lowest level is a normal float32 number, so the record holds it in
+    # either precision; the log-linear tail still overflows at 1e4 lambda/D.
+    levels = np.geomspace(1e-30, 1, axis.size)
     leakage = np.broadcast_to(levels, record.leakage_density_lod2.shape)
     record = replace(record, leakage_density_lod2=leakage)
     coro = eqx.tree_at(lambda model: model._records[0], coro, record)

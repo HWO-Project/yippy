@@ -131,7 +131,7 @@ def test_simple_pupil_from_yip(unit, tmp_path):
         np.testing.assert_allclose(
             primary.collecting_area_m2,
             np.pi * 9 * (1 - obscured),
-            rtol=16 * np.finfo(float).eps,
+            rtol=16 * np.finfo(primary.collecting_area_m2.dtype).eps,
         )
 
 

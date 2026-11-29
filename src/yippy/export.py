@@ -236,10 +236,12 @@ def export_ayo_csv(
         else separations_lod,
         dtype=float,
     )
+    # The file is a binary64 host product; the floor applies to it exactly.
     contrast = np.asarray(
         coro._records[0].evaluate(
             "raw_contrast", separations, _smallest_diameter(coro._records[0])
-        )
+        ),
+        dtype=np.float64,
     )
     if contrast_floor is not None:
         contrast = np.maximum(contrast, contrast_floor)

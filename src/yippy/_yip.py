@@ -631,7 +631,7 @@ class _YIPData:
                 frame.reference_wavelength_nm
             ) / profile.frame.lod_to_arcsec(profile.frame.reference_wavelength_nm)
             profile = SampledProfile(
-                profile.separation_lod / ratio,
+                np.asarray(profile.separation_lod) / ratio,
                 profile.values,
                 quantity="uniform_sky_response",
                 frame=frame,
