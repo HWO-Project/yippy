@@ -28,7 +28,7 @@ STELLAR_RECONSTRUCTION = "cubic_spline"
 STELLAR_FLOOR_FRACTION = 0.1
 
 
-def stellar_on_grid(image, grid):
+def stellar_on_grid(image, grid, *, shift_arcsec=None, wavelength_nm=None):
     """Read a native stellar map onto a detector grid, floored to stay positive.
 
     The pixel value is the larger of the declared reconstruction's footprint
@@ -40,13 +40,18 @@ def stellar_on_grid(image, grid):
         image: Native stellar map, a point density with the stellar
             reconstruction.
         grid: Detector grid to read onto.
+        shift_arcsec: Optional (x, y) displacement of the image on ``grid`` in
+            arcsec; may be traced. None is the unshifted read.
+        wavelength_nm: Wavelength defining lambda/D, to express the shift on a
+            lod grid.
 
     Returns:
         Cell-integrated stellar flux fractions on ``grid``, declaring the
         reconstruction of ``image``.
     """
-    read = on_grid(image, grid)
-    floor = on_grid(replace(image, reconstruction="linear"), grid)
+    shift = {"shift_arcsec": shift_arcsec, "wavelength_nm": wavelength_nm}
+    read = on_grid(image, grid, **shift)
+    floor = on_grid(replace(image, reconstruction="linear"), grid, **shift)
     return replace(
         read, data=jnp.maximum(read.data, STELLAR_FLOOR_FRACTION * floor.data)
     )

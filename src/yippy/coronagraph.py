@@ -559,7 +559,9 @@ class Coronagraph(AbstractTableCoronagraph):
             reconstruction=STELLAR_RECONSTRUCTION,
         )
 
-    def stellar_map(self, wavelength_nm, stellar_diameter_lod, *, grid=None):
+    def stellar_map(
+        self, wavelength_nm, stellar_diameter_lod, *, grid=None, shift_arcsec=None
+    ):
         """Per-pixel stellar fraction on grid, using the stellar product's frame.
 
         The native map holds point samples of the intensity. On a grid each
@@ -568,16 +570,25 @@ class Coronagraph(AbstractTableCoronagraph):
         samples.
 
         Args:
-            wavelength_nm: Wavelength in nm. This product returns its fixed table.
+            wavelength_nm: Wavelength in nm. This product returns its fixed
+                table; the wavelength only expresses ``shift_arcsec`` in lambda/D.
             stellar_diameter_lod: Angular diameter of the star in lambda/D.
             grid: Grid the Image is returned on; None keeps the native samples.
+            shift_arcsec: Optional (x, y) displacement of the image on ``grid``
+                in arcsec along the grid axes; may be traced. Needs ``grid``.
 
         Returns:
             Stellar flux fraction per pixel, or the native density when ``grid``
             is None.
         """
         image = self._native_stellar_map(stellar_diameter_lod)
-        return image if grid is None else stellar_on_grid(image, grid)
+        if grid is None:
+            if shift_arcsec is not None:
+                raise ValueError("shift_arcsec needs a grid")
+            return image
+        return stellar_on_grid(
+            image, grid, shift_arcsec=shift_arcsec, wavelength_nm=wavelength_nm
+        )
 
     def _native_source_psfs(self, x_lod, y_lod):
         if hasattr(x_lod, "unit") or hasattr(y_lod, "unit"):
