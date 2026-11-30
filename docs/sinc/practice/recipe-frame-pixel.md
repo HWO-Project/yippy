@@ -25,7 +25,6 @@ step 3 defines what a pixel holds. The close restates both as things to do.
 import sys
 
 sys.path.insert(0, "../scripts")
-import equinox as eqx
 import hwostyle
 import jax
 import jax.numpy as jnp
@@ -202,8 +201,7 @@ core of the $(3.04, 0)$ node, which is the fiducial test in one line.
 rotated = dict(good)
 rotated["intensity_nodes"] = good["intensity_nodes"][..., ::-1, ::-1]
 mirrors = good["mirror_checks"]
-rotated["mirror_checks"] = eqx.tree_at(
-    lambda m: m.intensity, mirrors, mirrors.intensity[..., ::-1, ::-1])
+rotated["mirror_checks"] = replace(mirrors, intensity=mirrors.intensity[..., ::-1, ::-1])
 for name, delivery in (("as propagated", good), ("rotated by 180 degrees", rotated)):
     admission = sc.admit_grid(**delivery)
     print(f"{name}: admitted={admission.admitted}, "
