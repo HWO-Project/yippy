@@ -455,12 +455,15 @@ def test_design_is_host_float64_and_coefficients_are_the_wide_build_of_the_store
 ):
     """Coefficients are the float64 build of the stored samples, rounded once.
 
-    The grid stores the delivery at the working precision, or at the delivered
-    precision when that is narrower (a float32 delivery stays float32 in both
-    lanes, and so do its coefficients); the coefficient build runs in float64
-    from those stored samples. A float64 delivery in a float32 process is
-    therefore rounded twice in the chain (once on storage, once on the
-    coefficients), and that cost is bounded against the unrounded build.
+    The grid stores the delivery as a bulk leaf: at the working precision, or
+    at the delivered precision when that is narrower, so the coefficient dtype
+    is the narrower of the delivered dtype and the lane (a float32 delivery
+    stays float32 in both lanes). The coefficient build runs in float64 from
+    those stored samples. A float64 delivery in a float32 process is therefore
+    rounded twice in the chain, once on storage and once on the coefficients.
+    Basis: unit roundoff u = eps / 2 for each of the two roundings, the
+    storage one amplified by the filter gain, plus 64 float64 epsilons of the
+    two float64 builds; one more rounding of the output exceeds it.
     """
     data = delivery(shape=(2, 2))
     source = (
@@ -484,7 +487,10 @@ def test_design_is_host_float64_and_coefficients_are_the_wide_build_of_the_store
         gain = math.prod(
             float(np.abs(design.direct).sum(axis=1).max()) for design in designs
         )
-        bound = eps(np.float32) * (gain * np.abs(source).max() + np.abs(true))
+        unit = eps(np.float32) / 2
+        scale = gain * np.abs(source).max()
+        bound = unit * (1 + unit) * scale + unit * np.abs(true)
+        bound = bound + 64 * eps(np.float64) * scale
         error = np.abs(np.asarray(reader.coefficients, np.float64) - true)
         assert np.all(error <= bound)
 

@@ -151,9 +151,8 @@ def read_performance_cache_key(path: Path) -> str | None:
 def load_coro_performance_from_fits(filename: str, indir: Path, uniform_sky=None):
     """Read a complete record; legacy partial tables are not supported.
 
-    The record is fitted once, from the stored float64 tables, with
-    ``uniform_sky`` attached when it is in the stored frame (a record in
-    another frame is returned without it, for the caller's frame check).
+    The record is fitted once, from the stored tables, with ``uniform_sky``
+    attached.
 
     Args:
         filename: Name of the cached FITS file inside ``indir``.
@@ -162,6 +161,10 @@ def load_coro_performance_from_fits(filename: str, indir: Path, uniform_sky=None
 
     Returns:
         The stored performance curves record.
+
+    Raises:
+        ValueError: If the file is not a complete record of this version, or
+            ``uniform_sky`` is in another lambda/D frame than the record.
     """
     from optixstuff.apertures import Circular, HalfMaximum
     from optixstuff.performance import PerformanceCurves
@@ -185,7 +188,10 @@ def load_coro_performance_from_fits(filename: str, indir: Path, uniform_sky=None
         iwa = header["IWA_LOD"]
         frame = Frame(**json.loads(header["FRAME"]))
         if uniform_sky is not None and uniform_sky.frame != frame:
-            uniform_sky = None
+            raise ValueError(
+                "performance record frame mismatch: the uniform-sky profile is "
+                "in another lambda/D frame"
+            )
         return PerformanceCurves(
             **fields,
             frame=frame,
