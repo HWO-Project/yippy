@@ -24,7 +24,7 @@ class TestSeparationMap:
         """Separation at the grid center is zero."""
         r = coro.grid.radius()
         cy, cx = round(coro.grid.center_y), round(coro.grid.center_x)
-        assert r[cy, cx] == pytest.approx(0, abs=coro.grid.step)
+        assert float(r[cy, cx]) == pytest.approx(0, abs=float(coro.grid.step))
 
     def test_radially_symmetric(self, coro):
         """Values at equal pixel distance from center should be equal."""

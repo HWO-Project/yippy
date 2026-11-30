@@ -81,7 +81,7 @@ def test_circle_airy_encircled_energy(pixel_lod, shift_pix, radius_lod):
     measured = performance_curves(
         source, stellar, Circular(radius_lod, centre="peak"), separations_lod=[0.0]
     ).throughput[0]
-    assert measured == pytest.approx(encircled_energy(radius_lod), rel=1e-3)
+    assert float(measured) == pytest.approx(encircled_energy(radius_lod), rel=1e-3)
 
 
 @pytest.mark.parametrize("pixel_lod", [0.25, 0.5])
@@ -113,7 +113,7 @@ def test_circle_is_invariant_to_subpixel_shift(pixel_lod):
         ).throughput[0]
         for shift in (0.0, 0.3)
     ]
-    assert fluxes[0] == pytest.approx(fluxes[1], rel=1e-3)
+    assert float(fluxes[0]) == pytest.approx(float(fluxes[1]), rel=1e-3)
 
 
 def test_flat_image_flux_is_the_counted_circle_area():
@@ -138,7 +138,7 @@ def test_circle_fractional_boundary_has_analytic_area():
     area = performance_curves(
         source, stellar, Circular(0.7), separations_lod=[0.0]
     ).core_area_lod2[0]
-    assert area == pytest.approx(np.pi * 0.7**2, rel=1e-6)
+    assert float(area) == pytest.approx(np.pi * 0.7**2, rel=1e-6)
 
 
 @pytest.mark.parametrize("radius_lod", [0.7 * 575 / 553.4715922101486, 0.7, 1.3])
@@ -179,7 +179,7 @@ def test_circle_matches_independently_sampled_airy(pixel_lod, shift_pix, radius_
     measured = performance_curves(
         source, stellar, Circular(radius_lod, centre="peak"), separations_lod=[0.0]
     ).throughput[0]
-    assert measured == pytest.approx(expected, rel=2e-6)
+    assert float(measured) == pytest.approx(float(expected), rel=2e-6)
 
 
 @pytest.mark.parametrize("pixel_lod", [0.25, 0.5])

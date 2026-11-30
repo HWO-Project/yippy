@@ -357,19 +357,19 @@ def test_default_construction_measures_the_selected_aperture(tmp_path, mode):
         intensity = np.exp(-(rows**2 + cols**2) / (2 * 20**2)) / (2 * np.pi * 2**2)
         planet_flux = (weights * intensity).sum() / 10**2 * package.occulter(sep)
         area_pixels = np.pi * 2.8**2
-        assert record.evaluate("throughput", sep) == pytest.approx(
-            planet_flux, rel=1e-5
+        assert float(record.evaluate("throughput", sep)) == pytest.approx(
+            float(planet_flux), rel=1e-5
         )
-        assert record.evaluate("core_area_lod2", sep) == pytest.approx(
-            area_pixels * package.pixscale**2
+        assert float(record.evaluate("core_area_lod2", sep)) == pytest.approx(
+            float(area_pixels * package.pixscale**2)
         )
     else:
         # Uniform stellar light makes the numerator exactly level times area.
         planet_flux = record.evaluate("throughput", sep)
         area_pixels = record.evaluate("core_area_lod2", sep) / package.pixscale**2
         assert not np.isclose(area_pixels, np.pi * 2.8**2, rtol=1e-3)
-    assert record.evaluate("raw_contrast", sep, 0.0) == pytest.approx(
-        package.stellar_level * area_pixels / planet_flux, rel=1e-5
+    assert float(record.evaluate("raw_contrast", sep, 0.0)) == pytest.approx(
+        float(package.stellar_level * area_pixels / planet_flux), rel=1e-5
     )
 
 
