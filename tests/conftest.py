@@ -18,6 +18,8 @@ if importlib.util.find_spec("hwoutils.internal_refs") is not None:
     pytest_plugins.append("hwoutils.internal_refs")
 if importlib.util.find_spec("hwoutils.precision_guard") is not None:
     pytest_plugins.append("hwoutils.precision_guard")
+if importlib.util.find_spec("hwoutils.leaves_contract") is not None:
+    pytest_plugins.append("hwoutils.leaves_contract")
 
 settings.register_profile("quick", max_examples=25, deadline=None)
 settings.register_profile("nightly", max_examples=200, deadline=None)

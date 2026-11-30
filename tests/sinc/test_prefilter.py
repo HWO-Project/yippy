@@ -449,20 +449,44 @@ def test_margin_memory_and_policy(full):
     assert int(result.status) == Status.REFUSED
 
 
-def test_design_and_coefficient_storage_are_host_float64(precision):
-    """Stored coefficients equal the wide build rounded once, bit for bit."""
+@pytest.mark.parametrize("delivered", [np.float64, np.float32])
+def test_design_is_host_float64_and_coefficients_are_the_wide_build_of_the_stored_samples(  # noqa: E501
+    delivered, precision
+):
+    """Coefficients are the float64 build of the stored samples, rounded once.
+
+    The grid stores the delivery at the working precision, or at the delivered
+    precision when that is narrower (a float32 delivery stays float32 in both
+    lanes, and so do its coefficients); the coefficient build runs in float64
+    from those stored samples. A float64 delivery in a float32 process is
+    therefore rounded twice in the chain (once on storage, once on the
+    coefficients), and that cost is bounded against the unrounded build.
+    """
     data = delivery(shape=(2, 2))
-    source = np.random.default_rng(946).uniform(
-        0.01, 0.99, data["intensity_nodes"].shape
+    source = (
+        np.random.default_rng(946)
+        .uniform(0.01, 0.99, data["intensity_nodes"].shape)
+        .astype(delivered)
     )
     reader, _ = make_prefiltered({**data, "intensity_nodes": source})
     designs = design_grid(
         reader.profile, reader.grid.products, reader.grid.source, False, reader.domain
     )
     assert all(design.direct.dtype == np.float64 for design in designs)
-    wide = build_coefficients(source.reshape(reader.coefficients.shape), designs)
-    assert reader.coefficients.dtype == precision
-    np.testing.assert_array_equal(reader.coefficients, wide.astype(precision))
+    storage = min(np.dtype(delivered), np.dtype(precision), key=lambda d: d.itemsize)
+    assert reader.coefficients.dtype == storage
+    shape = reader.coefficients.shape
+    stored = source.astype(storage)
+    wide = build_coefficients(stored.astype(np.float64).reshape(shape), designs)
+    np.testing.assert_array_equal(reader.coefficients, wide.astype(storage))
+    if precision == np.float32 and delivered == np.float64:
+        true = build_coefficients(source.reshape(shape), designs)
+        gain = math.prod(
+            float(np.abs(design.direct).sum(axis=1).max()) for design in designs
+        )
+        bound = eps(np.float32) * (gain * np.abs(source).max() + np.abs(true))
+        error = np.abs(np.asarray(reader.coefficients, np.float64) - true)
+        assert np.all(error <= bound)
 
 
 @pytest.mark.parametrize("sample_dtype", [np.float32, np.float64])

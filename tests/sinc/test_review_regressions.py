@@ -18,7 +18,7 @@ from yippy.sinc.geometry import origin_xy, source_grid, spacing_xy
 from yippy.sinc.kernel import exact_quotient_floor_v1
 from yippy.sinc.reader import Interpolator, estimate_memory, read_batch
 
-from .helpers import delivery, make_reader
+from .helpers import delivery, make_reader, replace_at
 
 
 @pytest.mark.parametrize("target", ["mirror", "axis"])
@@ -27,17 +27,15 @@ def test_relaxed_symmetry_tolerance_refused(quadrant_delivery, target):
     data = dict(quadrant_delivery)
     if target == "mirror":
         checks = data["mirror_checks"]
-        data["mirror_checks"] = eqx.tree_at(
-            lambda c: c.intensity,
+        data["mirror_checks"] = replace_at(
             checks,
-            checks.intensity
+            lambda c: c.intensity,
+            np.asarray(checks.intensity)
             + (np.indices(checks.intensity.shape).sum(axis=0) == 0) * 0.01,
         )
     else:
         data["intensity_nodes"] = data["intensity_nodes"].at[0, 0, 0, 0].add(0.01)
-    data["reflection"] = eqx.tree_at(
-        lambda r: r.tolerance, data["reflection"], jnp.array(1.0)
-    )
+    data["reflection"] = replace_at(data["reflection"], lambda r: r.tolerance, 1.0)
     result = sc.admit_grid(**data)
     assert not result.admitted
     assert result.reason_bits & Reason.SYMMETRY_UNSUPPORTED
@@ -346,9 +344,7 @@ def test_axis_exact_preserves_subnormal_discrepancy(quadrant_delivery, dtype):
 
 def test_reflection_tolerance_range_on_full_grid(full_delivery):
     """Fails if an inactive reflection declaration can carry a relaxed tolerance."""
-    reflection = eqx.tree_at(
-        lambda r: r.tolerance, full_delivery["reflection"], jnp.array(1.0)
-    )
+    reflection = replace_at(full_delivery["reflection"], lambda r: r.tolerance, 1.0)
     result = sc.admit_grid(**{**full_delivery, "reflection": reflection})
     assert not result.admitted
     assert result.reason_bits & Reason.SYMMETRY_UNSUPPORTED

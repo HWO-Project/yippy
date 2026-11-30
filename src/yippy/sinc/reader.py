@@ -703,11 +703,12 @@ class PrefilteredReader(AbstractGridReader):
     """Kaiser-Bessel bump reader of coefficients filtered once at construction.
 
     Construction is the load step: it designs the deapodization filter for the
-    grid's declared band in float64, filters the stored samples along both
-    source axes and keeps the coefficients, in the storage dtype, in place of
-    the samples: the reader's ``grid`` carries the coefficient table as its
-    ``intensity`` (``grid.stored`` says so, and ``coefficients`` names the same
-    array), so the reader holds one table, not two. A read then sums
+    grid's declared band in float64, filters the stored samples (the grid's
+    ``intensity``, at its storage precision) in float64 along both source axes,
+    rounds the result once and keeps the coefficients, in the storage dtype, in
+    place of the samples: the reader's ``grid`` carries the coefficient table as
+    its ``intensity`` (``grid.stored`` says so, and ``coefficients`` names the
+    same array), so the reader holds one table, not two. A read then sums
     ``profile.taps`` squared coefficient images.
 
     ``design`` holds the same ordered (key, value) pairs as the admission
@@ -779,7 +780,7 @@ class PrefilteredReader(AbstractGridReader):
         self.design = design_record(designs)
         coefficients = jnp.asarray(
             build_coefficients(
-                grid.intensity,
+                np.asarray(grid.intensity),
                 designs,
                 storage_dtype=jnp.result_type(grid.intensity),
             )

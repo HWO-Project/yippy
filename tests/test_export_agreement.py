@@ -137,7 +137,7 @@ def test_arcsec_export_converts_separation_and_area(syn_coro_1d, tmp_path):
     np.testing.assert_allclose(
         fits.getdata(tmp_path / "exosims/core_mean_intensity.fits")[:, 1],
         stellar_level,
-        rtol=32 * np.finfo(np.float64).eps,
+        rtol=32 * np.finfo(updated.leakage_density_lod2.dtype).eps,
         atol=0,
     )
 
@@ -146,8 +146,9 @@ def test_log_interpolation_and_explicit_contrast_floor(syn_coro_1d, tmp_path):
     """Fails for the wrong interpolation space or an unrequested contrast floor.
 
     Two knots have an analytic midpoint: the arithmetic mean for throughput,
-    geometric mean for contrast-like fields. Sixteen float64 epsilons cover
-    logarithm/exponentiation; the wrong interpolation space differs by order one.
+    geometric mean for contrast-like fields. Sixteen epsilons of the record's
+    precision cover logarithm/exponentiation; the wrong interpolation space
+    differs by order one.
     """
     coro = syn_coro_1d
     updated = replace(
@@ -167,7 +168,7 @@ def test_log_interpolation_and_explicit_contrast_floor(syn_coro_1d, tmp_path):
     coro = eqx.tree_at(lambda c: c._records, coro, (updated,))
     record = coro.curves()
     separations = np.array([2.0])
-    tolerance = 16 * np.finfo(np.float64).eps
+    tolerance = 16 * np.finfo(record.throughput.dtype).eps
     np.testing.assert_allclose(
         record.evaluate("throughput", separations), [0.4], rtol=tolerance
     )
@@ -199,4 +200,7 @@ def test_log_interpolation_and_explicit_contrast_floor(syn_coro_1d, tmp_path):
     np.testing.assert_allclose(plain_data[:, 1], [1e-12], rtol=tolerance, atol=0)
     np.testing.assert_array_equal(floor_data[:, 1], [1e-10])
     np.testing.assert_allclose(floor_data[:, 2], [1e-10 / 30], rtol=tolerance, atol=0)
-    np.testing.assert_array_equal(record.raw_contrast, [[1e-11, 1e-13]])
+    # The record holds its tables at the working precision.
+    np.testing.assert_array_equal(
+        record.raw_contrast, np.array([[1e-11, 1e-13]], dtype=record.raw_contrast.dtype)
+    )

@@ -148,12 +148,17 @@ def read_performance_cache_key(path: Path) -> str | None:
         return None
 
 
-def load_coro_performance_from_fits(filename: str, indir: Path):
+def load_coro_performance_from_fits(filename: str, indir: Path, uniform_sky=None):
     """Read a complete record; legacy partial tables are not supported.
+
+    The record is fitted once, from the stored float64 tables, with
+    ``uniform_sky`` attached when it is in the stored frame (a record in
+    another frame is returned without it, for the caller's frame check).
 
     Args:
         filename: Name of the cached FITS file inside ``indir``.
         indir: Directory holding the file.
+        uniform_sky: Optional uniform-sky profile to attach to the record.
 
     Returns:
         The stored performance curves record.
@@ -178,9 +183,13 @@ def load_coro_performance_from_fits(filename: str, indir: Path):
             fields[name] = values.T if name in DIAMETER_QUANTITIES else values
         diameters = header.get("STARDIAM")
         iwa = header["IWA_LOD"]
+        frame = Frame(**json.loads(header["FRAME"]))
+        if uniform_sky is not None and uniform_sky.frame != frame:
+            uniform_sky = None
         return PerformanceCurves(
             **fields,
-            frame=Frame(**json.loads(header["FRAME"])),
+            frame=frame,
+            uniform_sky=uniform_sky,
             rule=rule,
             leakage_rule=header["LEAKRULE"],
             iwa_lod=np.nan if iwa == "undefined" else float(iwa),

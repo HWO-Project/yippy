@@ -98,7 +98,11 @@ def test_delivery_blend_angular_wrap_with_float32_offsets(tmp_path, compiled):
     manifest["checks"] = []
     save_manifest(tmp_path, manifest)
     model = open_yip(tmp_path).prepare(interpolation="blend")
-    assert model._offaxis_backend.blend_offsets.dtype == np.float32
+    # Offsets are working-precision coordinates: the binary32 values widened
+    # exactly at construction.
+    stored = model._offaxis_backend.blend_offsets
+    assert stored.dtype == np.float64
+    np.testing.assert_array_equal(stored, np.asarray(stored, np.float32))
     query = np.array([[-0.443123456789, -1.678123456789e-9]])
 
     def read(query):

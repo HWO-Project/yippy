@@ -82,9 +82,8 @@ class TestCoreAreaCurve:
         """An in-image circle has area pi r^2 within fractional-cell roundoff."""
         record = coro.curves()
         x, y = coro.grid.coordinates()
-        inside = (record.separation_lod - 0.7 >= np.min(x)) & (
-            record.separation_lod + 0.7 <= np.max(x)
-        )
+        axis = np.asarray(record.separation_lod)
+        inside = (axis - 0.7 >= np.min(x)) & (axis + 0.7 <= np.max(x))
         assert np.min(y) < -0.7 < 0.7 < np.max(y)
         core_area = record.core_area_lod2[inside]
         expected = np.pi * 0.7**2  # exact fractional disk area
@@ -160,11 +159,10 @@ class TestPreparedPerformanceCurves:
         assert profile.frame == native.frame == record.frame
         np.testing.assert_array_equal(profile.separation_lod, native.separation_lod)
         np.testing.assert_array_equal(profile.values, native.values)
-        assert (
-            profile.values.dtype
-            == profile.separation_lod.dtype
-            == record.throughput.dtype
-        )
+        # The axis is a static float64 host grid; the values share the
+        # record's working precision.
+        assert profile.values.dtype == record.throughput.dtype
+        assert profile.separation_lod.dtype == np.float64
 
     def test_iwa_within_range(self, coro):
         """IWA should be within the separation range."""

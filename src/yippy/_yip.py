@@ -588,13 +588,20 @@ class _YIPData:
             f"{self.package.source.digest}_{expected[:16]}.fits"
         )
         path = directory / (load_from_file or filename)
+        profile = self.uniform_sky_profile
+        frame = self.grid.frame
+        if profile.frame != frame:
+            # Convert the measured float64 radii, so the profile is fitted once.
+            profile = SampledProfile.from_uniform_sky(self.sky_trans, frame=frame)
         record = None
         automatic = load_from_file is None
         if not automatic or (
             path.exists() and read_performance_cache_key(path) == expected
         ):
             try:
-                record = load_coro_performance_from_fits(path.name, path.parent)
+                record = load_coro_performance_from_fits(
+                    path.name, path.parent, uniform_sky=profile
+                )
                 if (
                     record.rule != rule
                     or record.leakage_rule != leakage_rule
@@ -624,19 +631,6 @@ class _YIPData:
                     ) from exc
                 logger.warning(f"Ignoring incompatible performance cache {path}: {exc}")
                 record = None
-        profile = self.uniform_sky_profile
-        frame = self.grid.frame
-        if profile.frame != frame:
-            ratio = frame.lod_to_arcsec(
-                frame.reference_wavelength_nm
-            ) / profile.frame.lod_to_arcsec(profile.frame.reference_wavelength_nm)
-            profile = SampledProfile(
-                profile.separation_lod / ratio,
-                profile.values,
-                quantity="uniform_sky_response",
-                frame=frame,
-                interpolation="linear",
-            )
         if record is None:
             positions = list(_iter_xaxis_positions(self))
             if isinstance(rule, Circular):
@@ -686,8 +680,6 @@ class _YIPData:
                 save_coro_performance_to_fits(
                     record, filename, directory, identity=identity
                 )
-        else:
-            record = replace(record, uniform_sky=profile)
         self.rule, self.leakage_rule = rule, leakage_rule
         self.performance = record
         self.curves_by_rule[rule] = record

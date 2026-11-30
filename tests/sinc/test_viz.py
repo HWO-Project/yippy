@@ -7,7 +7,6 @@ from optixstuff.grids import Frame, PixelGrid
 
 ep = pytest.importorskip("eyepiece")
 
-import equinox as eqx
 import jax.numpy as jnp
 import matplotlib
 
@@ -22,7 +21,7 @@ from yippy.sinc.evidence import Receipt
 from yippy.sinc.geometry import source_grid
 from yippy.sinc.kernel import KernelProfile, PrefilteredKernelProfile, stencil
 
-from .helpers import make_reader
+from .helpers import make_reader, replace_at
 
 # tol_colors builds its palettes with Matplotlib's pending-deprecated set_bad;
 # eyepiece's suite uses the same narrow upstream compatibility filter.
@@ -525,7 +524,7 @@ def test_spacing_rule_chain_of_numbers():
 
 def test_spacing_rule_reads_products_and_lattice(quadrant_delivery):
     base = quadrant_delivery["products"]
-    products = eqx.tree_at(lambda p: p.sampling_min_nm, base, jnp.array([450.0]))
+    products = replace_at(base, lambda p: p.sampling_min_nm, [450.0])
     result = viz.plot_spacing_rule(products, radius=3.0)
     texts = [t.get_text() for t in result.artists["text"]]
     assert "1.11" in texts[1]

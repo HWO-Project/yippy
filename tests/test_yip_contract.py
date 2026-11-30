@@ -699,7 +699,9 @@ def test_public_geometric_leakage_change(shipped_coro):
 
     The comparison uses the first stellar diameter and native YIP records
     interpolated at 2, 3, 5 and 10 lod. Allow 0.01 percentage point for
-    rounding of the references and the active YIP storage precision.
+    rounding of the references and the active YIP storage precision. Each
+    record holds the one profile at that diameter, the same row a record over
+    every diameter tabulates, so the build skips the other stellar planes.
     """
     from optixstuff.apertures import Circular, HalfMaximum
 
@@ -707,6 +709,7 @@ def test_public_geometric_leakage_change(shipped_coro):
 
     # The references pin the +x aperture reading, not the 2D default ring rule.
     host = _YIPData(shipped_coro.package, leakage_rule="aperture_mean")
+    first = float(host.stellar_intens.diams.value[0])
     for rule, native_leakage, change_percent in (
         (
             Circular(0.7),
@@ -719,12 +722,17 @@ def test_public_geometric_leakage_change(shipped_coro):
             [-1.610, 0.300, -0.030, 8.146],
         ),
     ):
-        record = host._prepare_record(rule)
+        record = host._prepare_record(rule, stellar_diameter_lod=first)
         leakage = record.evaluate(
-            "leakage_fraction", np.array([2.0, 3.0, 5.0, 10.0]), 0.0
+            "leakage_fraction",
+            np.array([2.0, 3.0, 5.0, 10.0]),
+            float(record.stellar_diameters_lod[0]),
         )
         np.testing.assert_allclose(
-            100 * (leakage / native_leakage - 1), change_percent, atol=0.01, rtol=0
+            100 * (np.asarray(leakage) / np.asarray(native_leakage) - 1),
+            change_percent,
+            atol=0.01,
+            rtol=0,
         )
 
 

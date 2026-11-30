@@ -126,7 +126,9 @@ def test_flat_image_flux_is_the_counted_circle_area():
         record.raw_contrast[0],
         record.core_area_lod2[0],
     )
-    assert contrast * flux == pytest.approx(3 * area / 0.25**2, rel=1e-6)
+    assert float((contrast * flux)[0]) == pytest.approx(
+        float(3 * area / 0.25**2), rel=1e-6
+    )
 
 
 def test_circle_fractional_boundary_has_analytic_area():

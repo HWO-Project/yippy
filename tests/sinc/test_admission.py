@@ -8,6 +8,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from hwoutils.leaves import HostTable
 from hwoutils.precision import PrecisionError
 
 import yippy.sinc as sc
@@ -17,11 +18,11 @@ from yippy.sinc.grid import CheckSet, Reflection
 from yippy.sinc.kernel import PrefilteredKernelProfile
 from yippy.sinc.reader import Interpolator, read_batch
 
-from .helpers import analytic, delivery, make_reader
+from .helpers import analytic, delivery, make_reader, replace_at
 
 
 def changed(data, key, where, value):
-    return {**data, key: eqx.tree_at(where, data[key], value)}
+    return {**data, key: replace_at(data[key], where, value)}
 
 
 @pytest.mark.parametrize(
@@ -148,7 +149,7 @@ def test_quadrant_refusals(quadrant_delivery, case, reason):
             np.where(
                 np.indices(data["mirror_checks"].intensity.shape).sum(axis=0) == 0,
                 np.nan,
-                data["mirror_checks"].intensity,
+                np.asarray(data["mirror_checks"].intensity),
             ),
         )
     elif case == "failed":
@@ -156,7 +157,7 @@ def test_quadrant_refusals(quadrant_delivery, case, reason):
             data,
             "mirror_checks",
             lambda c: c.intensity,
-            data["mirror_checks"].intensity
+            np.asarray(data["mirror_checks"].intensity)
             + (np.indices(data["mirror_checks"].intensity.shape).sum(axis=0) == 0)
             * 0.1,
         )
@@ -290,32 +291,25 @@ def test_reader_after_disabling_x64(full_reader):
     "value,error,message",
     [
         (
-            np.array([500], dtype=np.float32),
+            HostTable(np.array([500], dtype=np.float32)),
             PrecisionError,
-            "must be float64, got float32",
+            r"Products\.sampling_min_nm must be float64, got float32",
         ),
-        (
-            np.array([500], dtype=np.float16),
-            PrecisionError,
-            "must be float64, got float16",
-        ),
-        (np.array([500], dtype=np.int32), TypeError, "int32"),
-        (np.array([500], dtype=np.complex64), TypeError, "complex64"),
-        ([500.0], TypeError, "must be an array"),
+        (np.array([500], dtype=np.complex64), TypeError, "real values"),
     ],
 )
-def test_reader_rejects_invalid_sampling_precision(profile, value, error, message):
-    """Validate float64 metadata when a PyTree update bypasses its converter."""
+def test_grid_rejects_invalid_sampling_precision(profile, value, error, message):
+    """Validate float64 metadata on every path into an admitted grid.
+
+    A host table is a static field, so no pytree update reaches it; a
+    rebuilt grid refuses a float32 table and a complex value.
+    """
     data = delivery(shape=(2, 2))
     grid = sc.admit_grid(**data, profile=profile).require()
-    invalid = eqx.tree_at(lambda g: g.products.sampling_min_nm, grid, value)
-    with pytest.raises(error, match=rf"Products\.sampling_min_nm.*{message}"):
-        sc.make_reader(
-            invalid,
-            data["domain"],
-            profile=profile,
-            memory=data["memory"],
-        )
+    with pytest.raises(TypeError, match="not a leaf"):
+        eqx.tree_at(lambda g: g.products.sampling_min_nm, grid, value)
+    with pytest.raises(error, match=message):
+        replace_at(grid, lambda g: g.products.sampling_min_nm, value)
 
 
 def test_allocation_limits(full_delivery, full_reader):
