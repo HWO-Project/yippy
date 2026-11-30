@@ -1,16 +1,20 @@
-# Moving from 4.x
+# Moving from 4.0 to 5.0
 
-yippy 5.0 has one breaking change: `Coronagraph.primary` is renamed
-`Coronagraph.pupil`, and it returns an `optixstuff.SimplePupil`. The old name is
+yippy 5.0 has two breaking changes: `Coronagraph.primary` is renamed
+`Coronagraph.pupil`, and the sinc admission declarations are static host tables.
+
+## `Coronagraph.primary` is `Coronagraph.pupil`
+
+`Coronagraph.pupil` returns an `optixstuff.SimplePupil`. The old name is
 removed without an alias. The change follows optixstuff 8, where `SimplePrimary`
 became `SimplePupil` and an `Observatory` holds the shared pupil.
 
 ```python notest
-# 4.x
+# 4.0
 primary = coro.primary  # an optixstuff SimplePrimary
 area = primary.collecting_area_m2
 
-# 5.x
+# 5.0
 pupil = coro.pupil  # an optixstuff SimplePupil
 area = pupil.collecting_area_m2
 ```
@@ -29,3 +33,43 @@ The same release adds, without breaking anything, a `pupil_id` that a delivery c
 declare with a `PUPIL_ID` card, a manifest `pupil_id` key or the `pupil_id` keyword.
 Every known declaration must agree. `Coronagraph.built_at` records the pupil
 identifier and the producer version.
+
+## Sinc declarations are static host tables
+
+A delivery's declared constants are fixed when it is admitted, so they are host values
+held in float64, not leaves that a transform could trace or round. The sinc admission
+declarations (the `Normalization`, `Products` and `Reflection` tolerance tables, and the
+`CheckSet` and `MirrorCheckSet` tables) are static `hwoutils.leaves.HostTable` fields.
+
+- `eqx.tree_at` on a declaration raises "not a leaf". Rebuild the object with
+  `dataclasses.replace`, which runs its converters and checks again.
+- Read a declaration on the host with `np.asarray(table)`.
+- A declaration given as a float32 `HostTable` is refused with `PrecisionError`.
+- `SampledGrid.intensity` and the delivery training and blend nodes are JAX bulk leaves
+  rather than host NumPy arrays. Read them on the host with `np.asarray(grid.intensity)`.
+
+```text
+# 4.0
+normalization = eqx.tree_at(
+    lambda n: n.photon_conversion, normalization, np.array([4.0, 6.0])
+)
+intensity = grid.intensity  # a NumPy array
+```
+
+```python
+from dataclasses import replace
+
+import numpy as np
+
+from yippy.sinc.grid import Normalization
+
+normalization = Normalization(
+    reference="example",
+    photon_conversion=np.array([2.0, 3.0]),
+    reference_uncertainty_fraction=np.array([0.01, 0.02]),
+    included_factors=("throughput",),
+    provenance_id="example",
+)
+normalization = replace(normalization, photon_conversion=np.array([4.0, 6.0]))
+conversion = np.asarray(normalization.photon_conversion)  # float64 on the host
+```
