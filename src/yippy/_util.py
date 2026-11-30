@@ -9,7 +9,9 @@ import numpy as np
 from optixstuff.grids import Frame
 from optixstuff.performance import DIAMETER_QUANTITIES
 
-PERFORMANCE_VERSION = 8
+# The stored tables are the float64 build in either precision; entries of
+# any other version are never read.
+PERFORMANCE_VERSION = 9
 PERFORMANCE_FIELDS = (
     "throughput",
     "throughput_variance",
@@ -75,6 +77,10 @@ def save_coro_performance_to_fits(
     record, filename, outdir, overwrite=True, identity=None
 ):
     """Atomically store the complete single-axis record as float64 columns.
+
+    A cache entry holds the float64 build, so a record loaded from it is cast
+    once from the same tables as a fresh one. Pass the record as it leaves the
+    float64 build, before the cast to the working precision.
 
     Args:
         record: Performance curves record to write.

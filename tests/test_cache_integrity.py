@@ -20,6 +20,7 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
+import jax
 import numpy as np
 import optixstuff.performance as perf
 import pytest
@@ -48,8 +49,14 @@ def test_circular_centres_have_distinct_complete_cache_records(
 ):
     """Fails if centre is lost, cache entries alias, or old schemas are reused.
 
-    Basis: exact storage round-trip of all float64 arrays and scalar fields,
-    including IWA; a warm load is forbidden from recomputing either estimand.
+    Also fails if an entry stores the tables at the working precision: a
+    float32 process would then fit the loaded record from float32-rounded
+    samples, so its fits differ from those of the fresh record.
+
+    Truth: the fresh record is the float64 build cast once to the working
+    precision, and so is a record loaded from its entry. Basis: exact, every
+    leaf (tables, fits, diameter basis) and every static field bitwise, in both
+    precisions; a warm load is forbidden from recomputing either estimand.
     """
     from astropy.io import fits
 
@@ -62,11 +69,11 @@ def test_circular_centres_have_distinct_complete_cache_records(
         path = obj._perf_dir / obj._perf_filename()
         paths.append(path)
         header = fits.getheader(path)
-        assert header["PERFVER"] == 8
+        assert header["PERFVER"] == 9
         assert json.loads(header["RULEJSON"])["centre"] == centre
         identity = json.loads(header["CACHEID"])
         assert identity["rule"]["centre"] == centre
-        assert float.fromhex(identity["performance_record"]) == 8
+        assert float.fromhex(identity["performance_record"]) == 9
         assert record.rule.centre == centre
     assert paths[0] != paths[1]
     assert all(p.exists() for p in paths)
@@ -74,6 +81,12 @@ def test_circular_centres_have_distinct_complete_cache_records(
     for original in records:
         loaded = _YIPData(open_yip(synthetic_1d.path), rule=original.rule).performance
         assert loaded.rule == original.rule
+        loaded_leaves, loaded_def = jax.tree.flatten(loaded)
+        original_leaves, original_def = jax.tree.flatten(original)
+        assert loaded_def == original_def
+        for got, want in zip(loaded_leaves, original_leaves, strict=True):
+            assert got.dtype == want.dtype
+            np.testing.assert_array_equal(got, want, strict=True)
         for name in (
             "separation_lod",
             "throughput",
@@ -101,10 +114,10 @@ def test_circular_centres_have_distinct_complete_cache_records(
         )
     legacy = tmp_path / "legacy.fits"
     with fits.open(paths[0]) as hdus:
-        hdus[0].header["PERFVER"] = 7
+        hdus[0].header["PERFVER"] = 8
         hdus.writeto(legacy)
     assert read_performance_cache_key(legacy) is None
-    with pytest.raises(ValueError, match="PERFVER=8"):
+    with pytest.raises(ValueError, match="PERFVER=9"):
         load_coro_performance_from_fits(legacy.name, legacy.parent)
 
 
