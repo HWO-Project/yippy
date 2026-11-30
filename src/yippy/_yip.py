@@ -10,7 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 from hwoutils.leaves import canonical
 from hwoutils.numerics import eps
-from hwoutils.precision import dtype_tag, float_dtype, host_build
+from hwoutils.precision import dtype_tag, float_dtype, host_build, require_float64
 from lod_unit import lod
 from optixstuff.apertures import DEFAULT_APERTURE_RULE, ApertureRule, Circular
 from optixstuff.performance import (
@@ -437,8 +437,10 @@ class _YIPData:
             "sampling": _SAMPLING_CACHE_VERSION,
             "source_signature": self.package.source.digest,
             "npixels": int(self.npixels),
-            # The loaded PSFs and stellar maps are held at the working
-            # precision, so a float64 build still depends on it.
+            # The precision of the inputs the tables were built from: the
+            # loaded PSFs and stellar maps are held at the working precision,
+            # so the float64 build of a float32 process differs from that of
+            # a float64 process.
             "dtype": dtype_tag(),
         }
         info = getattr(self, "interpolation_info", None)
@@ -665,13 +667,16 @@ class _YIPData:
             )
 
             def build(samples, stellar, profile):
+                # The record carries the profile as it is; widening it is
+                # exact and keeps every table of the record float64.
+                profile = canonical(profile, precision="float64")
                 with warnings.catch_warnings():
                     # resolve_leakage_rule has already warned, at the caller's
                     # level.
                     warnings.filterwarnings(
                         "ignore", message="leakage_rule 'azimuthal_ring_mean'"
                     )
-                    return performance_curves(
+                    record = performance_curves(
                         samples.__getitem__,
                         stellar,
                         rule,
@@ -688,6 +693,10 @@ class _YIPData:
                         else diameters.value,
                         uniform_sky=profile,
                     )
+                # The cache stores float64 tables and every load casts them,
+                # so a build that is not float64 is refused here.
+                require_float64("performance cache", record)
+                return record
 
             # The record leaves the build with float64 tables, which the cache
             # stores; the working record is that record cast once, exactly as
