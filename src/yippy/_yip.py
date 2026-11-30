@@ -8,8 +8,9 @@ from pathlib import Path
 import jax
 import jax.numpy as jnp
 import numpy as np
+from hwoutils.leaves import canonical
 from hwoutils.numerics import eps
-from hwoutils.precision import dtype_tag
+from hwoutils.precision import dtype_tag, float_dtype, host_build
 from lod_unit import lod
 from optixstuff.apertures import DEFAULT_APERTURE_RULE, ApertureRule, Circular
 from optixstuff.performance import (
@@ -436,6 +437,8 @@ class _YIPData:
             "sampling": _SAMPLING_CACHE_VERSION,
             "source_signature": self.package.source.digest,
             "npixels": int(self.npixels),
+            # The loaded PSFs and stellar maps are held at the working
+            # precision, so a float64 build still depends on it.
             "dtype": dtype_tag(),
         }
         info = getattr(self, "interpolation_info", None)
@@ -649,37 +652,54 @@ class _YIPData:
                 )
                 for p in positions
             ]
-            with warnings.catch_warnings():
-                # resolve_leakage_rule has already warned, at the caller's level.
-                warnings.filterwarnings(
-                    "ignore", message="leakage_rule 'azimuthal_ring_mean'"
-                )
-                diameters = self.stellar_intens.diams
-                record = performance_curves(
-                    (
-                        samples.__getitem__
+            if separations_lod is not None:
+                # Synthesize the PSFs at the working precision, outside the
+                # float64 build below.
+                samples = {
+                    float(s): self.create_psf(float(s), 0.0)
+                    for s in np.asarray(separations_lod, dtype=float)
+                }
+            diameters = self.stellar_intens.diams
+            stellar = self.stellar_intens(
+                diameters if diameter is None else diameter * lod
+            )
+
+            def build(samples, stellar, profile):
+                with warnings.catch_warnings():
+                    # resolve_leakage_rule has already warned, at the caller's
+                    # level.
+                    warnings.filterwarnings(
+                        "ignore", message="leakage_rule 'azimuthal_ring_mean'"
+                    )
+                    return performance_curves(
+                        samples.__getitem__,
+                        stellar,
+                        rule,
+                        separations_lod=native_axis
                         if separations_lod is None
-                        else lambda s: self.create_psf(s, 0.0)
-                    ),
-                    self.stellar_intens(
-                        diameters if diameter is None else diameter * lod
-                    ),
-                    rule,
-                    separations_lod=native_axis
-                    if separations_lod is None
-                    else separations_lod,
-                    source_positions_lod=locations if separations_lod is None else None,
-                    leakage_rule=leakage_rule,
-                    stellar_diameter_lod=diameter,
-                    stellar_diameters_lod=None
-                    if diameter is not None
-                    else diameters.value,
-                    uniform_sky=profile,
-                )
+                        else separations_lod,
+                        source_positions_lod=locations
+                        if separations_lod is None
+                        else None,
+                        leakage_rule=leakage_rule,
+                        stellar_diameter_lod=diameter,
+                        stellar_diameters_lod=None
+                        if diameter is not None
+                        else diameters.value,
+                        uniform_sky=profile,
+                    )
+
+            # The record leaves the build with float64 tables, which the cache
+            # stores; the working record is that record cast once, exactly as
+            # a record loaded from the cache is.
+            built = host_build(
+                build, samples, stellar, profile, what="performance record"
+            )
             if save_to_fits:
                 save_coro_performance_to_fits(
-                    record, filename, directory, identity=identity
+                    built, filename, directory, identity=identity
                 )
+            record = canonical(built, precision=float_dtype())
         self.rule, self.leakage_rule = rule, leakage_rule
         self.performance = record
         self.curves_by_rule[rule] = record
