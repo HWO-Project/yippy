@@ -1,5 +1,6 @@
 """Scene operators: an extended source rendered through the stored PSF nodes."""
 
+import hashlib
 import math
 from dataclasses import dataclass
 from functools import partial
@@ -166,6 +167,9 @@ class _BlendPlan:
         shape: Source raster shape (ny, nx).
         out_shape: Detector array shape (y, x) of one stored PSF.
         admitted: Boolean [ny, nx] mask of the sources the operator reads.
+        backend_token: Digest of the node offsets and table shape of the backend.
+        valid: Boolean [ny, nx] mask the plan was requested for, before the node
+            hull is applied.
         itemsize: Bytes per element of the table dtype.
     """
 
@@ -180,6 +184,8 @@ class _BlendPlan:
     shape: tuple  # source raster (ny, nx)
     out_shape: tuple  # detector array of one stored PSF
     admitted: np.ndarray  # [ny, nx] bool, sources the operator reads
+    backend_token: str  # digest of the backend's node offsets and table shape
+    valid: np.ndarray  # [ny, nx] bool, the requested mask
     itemsize: int
 
     def resident(self):
@@ -229,6 +235,17 @@ def _plan_operands(backend):
             None,
         )
     return offsets, (scale, xsym, ysym, backend.type)
+
+
+def _backend_token(backend):
+    """Digest of what a plan reads from a backend: kind, node offsets, table shape."""
+    offsets, switches = _plan_operands(backend)
+    digest = hashlib.blake2b(digest_size=8)
+    digest.update(repr((switches, tuple(backend.flat_psfs.shape))).encode())
+    for a in offsets:
+        if a is not None:
+            digest.update(np.ascontiguousarray(a).tobytes())
+    return digest.hexdigest()
 
 
 @partial(jax.jit, static_argnames=("switches",))
@@ -354,8 +371,34 @@ def _blend_plan(backend, grid, valid, itemsize):
         shape=(ny, nx),
         out_shape=out_shape,
         admitted=admitted,
+        backend_token=_backend_token(backend),
+        valid=np.asarray(valid, bool).copy(),
         itemsize=itemsize,
     )
+
+
+def _check_plan(plan, backend, grid, valid, itemsize):
+    """Refuse a blend plan that was not built for this backend, grid, mask and dtype."""
+    if plan.shape != tuple(grid.shape):
+        raise ValueError(
+            f"blend plan is for a source grid of shape {plan.shape}, "
+            f"not {tuple(grid.shape)}"
+        )
+    if plan.out_shape != tuple(backend.flat_psfs.shape[-2:]):
+        raise ValueError(
+            f"blend plan is for detector arrays of shape {plan.out_shape}, "
+            f"not {tuple(backend.flat_psfs.shape[-2:])}"
+        )
+    if int(plan.node.max()) >= backend.flat_psfs.shape[0]:
+        raise ValueError("blend plan names stored PSFs the backend does not hold")
+    if plan.itemsize != itemsize:
+        raise ValueError(
+            f"blend plan is for {plan.itemsize}-byte floats, not {itemsize}-byte"
+        )
+    if plan.backend_token != _backend_token(backend):
+        raise ValueError("blend plan was built for a different backend")
+    if not np.array_equal(plan.valid, valid):
+        raise ValueError("blend plan was built for a different source mask")
 
 
 @eqx.filter_jit
@@ -409,7 +452,7 @@ class BlendSceneOperator(AbstractSceneOperator):
     out_shape: tuple = eqx.field(static=True)  # detector array (ny, nx)
 
     @classmethod
-    def from_backend(cls, backend, grid, *, mask=None, plan=None):
+    def from_backend(cls, backend, grid, *, mask=None, _plan=None):
         """Regroup the reads of every source on ``grid`` by stored PSF.
 
         The operator covers the sources that are inside ``mask`` and inside the
@@ -424,8 +467,9 @@ class BlendSceneOperator(AbstractSceneOperator):
                 always the stored PSF grid.
             mask: Optional boolean [sy, sx] mask of the sources to read; the
                 default reads every source of the grid.
-            plan: Optional blend plan already built for the same backend, grid
-                and mask by ``build_plan``; the default builds it here.
+            _plan: Private hand-over of a blend plan already built for the same
+                backend, grid and mask; the default builds it here. A plan that
+                does not match is refused.
 
         Returns:
             The operator holding one spectrum per stored PSF and the regrouped reads of
@@ -442,8 +486,12 @@ class BlendSceneOperator(AbstractSceneOperator):
                 "position angle, so azimuthal PSF structure keeps its +x "
                 "orientation. Use a 2D YIP for spatially resolved scenes."
             )
-        if plan is None:
-            plan = _blend_plan(backend, grid, valid, jnp.dtype(dtype).itemsize)
+        itemsize = jnp.dtype(dtype).itemsize
+        if _plan is None:
+            plan = _blend_plan(backend, grid, valid, itemsize)
+        else:
+            plan = _plan
+            _check_plan(plan, backend, grid, valid, itemsize)
         n_pad = blend_pad(backend.flat_psfs.shape[-1])
         psfs = jnp.asarray(backend.flat_psfs, dtype)
         rows = []
@@ -486,11 +534,11 @@ class BlendSceneOperator(AbstractSceneOperator):
             Dict with the bytes ``resident`` in the operator, the ``scratch`` needed to
             build or render, and their ``total``.
         """
-        plan = BlendSceneOperator.build_plan(backend, grid, mask)
-        return BlendSceneOperator.size_from_plan(plan, backend)
+        plan = BlendSceneOperator._build_plan(backend, grid, mask)
+        return BlendSceneOperator._size_from_plan(plan, backend)
 
     @staticmethod
-    def build_plan(backend, grid, mask=None):
+    def _build_plan(backend, grid, mask=None):
         """Build the blend plan that sizes an operator and then builds it.
 
         Args:
@@ -499,18 +547,18 @@ class BlendSceneOperator(AbstractSceneOperator):
             mask: Optional boolean [sy, sx] mask of the sources to read.
 
         Returns:
-            The plan, to pass to ``size_from_plan`` and ``from_backend``.
+            The plan, to pass to ``_size_from_plan`` and ``from_backend``.
         """
         itemsize = jnp.dtype(float_dtype()).itemsize
         valid = np.ones(grid.shape, bool) if mask is None else mask
         return _blend_plan(backend, grid, valid, itemsize)
 
     @staticmethod
-    def size_from_plan(plan, backend):
+    def _size_from_plan(plan, backend):
         """Resident, scratch and total bytes of the operator a plan builds.
 
         Args:
-            plan: A plan from ``build_plan``.
+            plan: A plan from ``_build_plan``.
             backend: The blend backend the plan was built for.
 
         Returns:

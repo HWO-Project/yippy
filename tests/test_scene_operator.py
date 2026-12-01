@@ -1,6 +1,7 @@
 """The blend scene operator renders an extended source from the stored PSF nodes."""
 
 import copy
+import dataclasses
 
 import equinox as eqx
 import jax
@@ -594,3 +595,74 @@ def test_open_builds_the_blend_plan_once(fixture, request, monkeypatch):
     calls.clear()
     coro.with_scene_operator(max_bytes=None)
     assert len(calls) == 1
+
+
+def _leaf_bytes(operator):
+    return [np.asarray(leaf).tobytes() for leaf in jax.tree.leaves(operator)]
+
+
+@pytest.mark.parametrize("fixture", ["syn_coro_1d", "syn_coro_2d"])
+def test_handed_plan_builds_the_same_operator(fixture, request):
+    """Fails if a plan handed to from_backend changes any leaf of the operator."""
+    coro = request.getfixturevalue(fixture)
+    backend, grid = coro._offaxis_backend, coro.grid
+    plan = BlendSceneOperator._build_plan(backend, grid)
+    handed = BlendSceneOperator.from_backend(backend, grid, _plan=plan)
+    direct = BlendSceneOperator.from_backend(backend, grid)
+    assert _leaf_bytes(handed) == _leaf_bytes(direct)
+
+
+def test_plan_built_without_a_mask_is_refused_with_one(syn_coro_2d):
+    """Fails if a plan built for every source is accepted for a masked build."""
+    backend, grid = syn_coro_2d._offaxis_backend, syn_coro_2d.grid
+    plan = BlendSceneOperator._build_plan(backend, grid)
+    mask = np.zeros(grid.shape, bool)
+    with pytest.raises(ValueError, match="different source mask"):
+        BlendSceneOperator.from_backend(backend, grid, mask=mask, _plan=plan)
+
+
+def test_plan_built_with_a_mask_is_refused_without_one(syn_coro_2d):
+    """Fails if a masked plan is accepted for an unmasked build."""
+    backend, grid = syn_coro_2d._offaxis_backend, syn_coro_2d.grid
+    mask = np.zeros(grid.shape, bool)
+    mask[0, 0] = True
+    plan = BlendSceneOperator._build_plan(backend, grid, mask)
+    with pytest.raises(ValueError, match="different source mask"):
+        BlendSceneOperator.from_backend(backend, grid, _plan=plan)
+
+
+def test_plan_for_another_backend_kind_is_refused(syn_coro_1d, syn_coro_2d):
+    """Fails if a 1D-backend plan is accepted by the 2D backend."""
+    grid = syn_coro_2d.grid
+    plan = BlendSceneOperator._build_plan(syn_coro_1d._offaxis_backend, grid)
+    with pytest.raises(ValueError, match="different backend"):
+        BlendSceneOperator.from_backend(syn_coro_2d._offaxis_backend, grid, _plan=plan)
+
+
+def test_plan_for_another_grid_is_refused(syn_coro_2d):
+    """Fails if a plan for a different source grid shape is accepted."""
+    backend, grid = syn_coro_2d._offaxis_backend, syn_coro_2d.grid
+    plan = BlendSceneOperator._build_plan(backend, grid)
+    plan = dataclasses.replace(plan, shape=(plan.shape[0] + 1, plan.shape[1]))
+    with pytest.raises(ValueError, match="source grid of shape"):
+        BlendSceneOperator.from_backend(backend, grid, _plan=plan)
+
+
+def test_plan_with_unknown_nodes_is_refused(syn_coro_2d):
+    """Fails if a plan naming more stored PSFs than the backend holds is accepted."""
+    backend, grid = syn_coro_2d._offaxis_backend, syn_coro_2d.grid
+    plan = BlendSceneOperator._build_plan(backend, grid)
+    node = plan.node.copy()
+    node[0] = backend.flat_psfs.shape[0]
+    plan = dataclasses.replace(plan, node=node)
+    with pytest.raises(ValueError, match="stored PSFs the backend does not hold"):
+        BlendSceneOperator.from_backend(backend, grid, _plan=plan)
+
+
+def test_plan_for_another_float_width_is_refused(syn_coro_2d):
+    """Fails if a plan built for another float width is accepted."""
+    backend, grid = syn_coro_2d._offaxis_backend, syn_coro_2d.grid
+    plan = BlendSceneOperator._build_plan(backend, grid)
+    plan = dataclasses.replace(plan, itemsize=plan.itemsize * 2)
+    with pytest.raises(ValueError, match="-byte floats"):
+        BlendSceneOperator.from_backend(backend, grid, _plan=plan)

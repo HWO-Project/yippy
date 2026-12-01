@@ -740,8 +740,8 @@ class Coronagraph(AbstractTableCoronagraph):
             # The cube is gathered on the host, then copied to the device.
             scratch = resident + batch
         else:
-            plan = BlendSceneOperator.build_plan(backend, self.scene_grid, mask)
-            return BlendSceneOperator.size_from_plan(plan, backend), plan
+            plan = BlendSceneOperator._build_plan(backend, self.scene_grid, mask)
+            return BlendSceneOperator._size_from_plan(plan, backend), plan
         return {
             "resident": resident,
             "scratch": scratch,
@@ -809,7 +809,7 @@ class Coronagraph(AbstractTableCoronagraph):
                 self,
                 (
                     BlendSceneOperator.from_backend(
-                        backend, self.scene_grid, mask=mask, plan=plan
+                        backend, self.scene_grid, mask=mask, _plan=plan
                     ),
                 ),
             )
