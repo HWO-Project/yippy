@@ -210,7 +210,11 @@ class _BlendPlan:
 
 
 def _plan_operands(backend):
-    """Host offsets and static switches of one backend's source-read plan."""
+    """Host offsets and static switches of one backend's source-read plan.
+
+    The ``switches`` tuple is static to the jitted reader and carries the pixel
+    scale, so a product with a new pixel scale compiles the reader once more.
+    """
     scale = float(backend.pixel_scale_arcsec.value)
     xsym, ysym = bool(backend.x_symmetric), bool(backend.y_symmetric)
     if backend.type == "1d":

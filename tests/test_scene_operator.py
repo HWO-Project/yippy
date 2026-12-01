@@ -10,6 +10,7 @@ import pytest
 from hwoutils.leaves import as_float_leaf
 from hwoutils.memory import MemoryLimit
 from hwoutils.numerics import roundoff
+from hwoutils.testbudget.compiles import compile_count, install
 from optixstuff.grids import Image, Measure
 from synthetic_yip import write_synthetic_yip
 
@@ -511,20 +512,24 @@ def test_a_read_is_zero_beyond_the_stored_windows(tmp_path, kind, source_lod, ou
     )
 
 
-@pytest.mark.parametrize("fixture", ["syn_coro_1d", "syn_coro_2d"])
-def test_plan_reader_compiles_once_across_builds(fixture, request):
-    """Fails if a second build of the same table shape recompiles the plan reader."""
-    from yippy.scene import _read_plan_chunk
-
+@pytest.mark.parametrize(
+    ("fixture", "kind"), [("syn_coro_1d", "1d"), ("syn_coro_2d", "2dq")]
+)
+def test_plan_reader_compiles_once_across_builds(fixture, kind, request, tmp_path):
+    """Fails if a second product of the same table shape recompiles the reader."""
     coro = request.getfixturevalue(fixture)
-    backend = coro._offaxis_backend
-    BlendSceneOperator.size_bytes(backend, coro.grid)
-    compiled = _read_plan_chunk._cache_size()
-    assert compiled >= 1
-    # A distinct backend object (a second open of the product) and a second build.
-    BlendSceneOperator.size_bytes(copy.copy(backend), coro.grid)
-    BlendSceneOperator.from_backend(copy.copy(backend), coro.grid)
-    assert _read_plan_chunk._cache_size() == compiled
+    BlendSceneOperator.size_bytes(coro._offaxis_backend, coro.grid)
+    BlendSceneOperator.from_backend(coro._offaxis_backend, coro.grid)
+    # Same table shape and pixel scale, different table values: a real second open.
+    other = write_synthetic_yip(
+        tmp_path / "other", kind=kind, psf_sigma_lod=1.3, psf_flux=0.7
+    )
+    second = open_yip(other.path).prepare()
+    install()
+    before = compile_count()
+    BlendSceneOperator.size_bytes(second._offaxis_backend, second.grid)
+    BlendSceneOperator.from_backend(second._offaxis_backend, second.grid)
+    assert compile_count() - before == 0
 
 
 def test_plan_reader_pads_without_changing_the_plan(syn_coro_2d):
