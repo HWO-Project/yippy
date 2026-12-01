@@ -533,7 +533,7 @@ def test_plan_reader_compiles_once_across_builds(fixture, kind, request, tmp_pat
 
 
 def test_plan_reader_pads_without_changing_the_plan(syn_coro_2d):
-    """Fails if padding the last chunk to the fixed size changes a position's plan."""
+    """Fails if padding the last chunk changes a position's plan beyond round-off."""
     from yippy._jax_funcs import idw_read_plan
     from yippy.scene import _plan_operands, _read_plan_chunk
 
@@ -560,8 +560,15 @@ def test_plan_reader_pads_without_changing_the_plan(syn_coro_2d):
         offsets,
         switches,
     )
+    # Integer plan entries must match exactly. Float weights are compared to
+    # 4 ulp: a batch of three and a padded batch of eight lower to different
+    # vector code, which moved two weights by 1 ulp in float64 on Linux.
     for a, b in zip(direct, padded, strict=True):
-        np.testing.assert_array_equal(np.asarray(a), np.asarray(b)[:3])
+        a, b = np.asarray(a), np.asarray(b)[:3]
+        if np.issubdtype(a.dtype, np.inexact):
+            np.testing.assert_array_max_ulp(a, b, maxulp=4)
+        else:
+            np.testing.assert_array_equal(a, b)
 
 
 @pytest.mark.parametrize("fixture", ["syn_coro_1d", "syn_coro_2d"])
