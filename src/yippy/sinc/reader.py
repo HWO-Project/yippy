@@ -9,6 +9,7 @@ import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
+from hwoutils.leaves import require_range
 from hwoutils.precision import float_dtype, like
 
 from yippy.sinc._types import (
@@ -71,8 +72,8 @@ class ReadPolicy(eqx.Module):
             raise ValueError("Policy must be sampling or bounded")
         if self.mode == "sampling" and budget != math.inf:
             raise ValueError("Sampling policy requires an infinite budget")
-        if self.mode == "bounded" and (not math.isfinite(budget) or budget < 0):
-            raise ValueError("Bounded policy requires a finite nonnegative budget")
+        if self.mode == "bounded":
+            require_range("Bounded policy budget", budget, 0.0)
 
 
 class Tiling(eqx.Module):

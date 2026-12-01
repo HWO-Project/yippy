@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 import numpy as np
+from hwoutils.leaves import require_range
 from hwoutils.numerics import eps
 from scipy.special import i0
 
@@ -273,8 +274,7 @@ def design_axis(taps, filter_half_width, band, size, reflected, cells=None):
 @lru_cache(maxsize=32)
 def _design_axis(taps, filter_half_width, band, size, reflected, cells):
     """Uncached body of ``design_axis``; arguments are hashable host values."""
-    if not 0.0 < band < 0.5:
-        raise ValueError("The design band must lie strictly inside (0, 0.5)")
+    require_range("The design band", band, 0.0, 0.5, open_low=True, open_high=True)
     trials = []
     for factor in _BETA_FACTORS:
         beta = factor * math.pi * taps * (1.0 - band)

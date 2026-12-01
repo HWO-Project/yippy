@@ -522,7 +522,7 @@ def lattice_phase_start(profile, query, origin, spacing, size, reflected):
     Returns:
         Tuple of the local phase and the first tap per axis.
     """
-    if not isinstance(query, (jax.Array, jax.core.Tracer)):
+    if not isinstance(query, jax.Array):
         points = np.asarray(query, dtype=np.float64)
         clean = np.where(np.abs(points) < np.finfo(np.float64).tiny, 0.0, points)
         difference = clean - origin
@@ -618,11 +618,7 @@ def read_stencil(
         The ``Stencil`` of nodes, weights and validity for the read.
     """
     phase, first = lattice_phase_start(profile, query, origin, spacing, size, reflected)
-    dtype = (
-        query.dtype
-        if isinstance(query, (jax.Array, jax.core.Tracer))
-        else float_dtype()
-    )
+    dtype = query.dtype if isinstance(query, jax.Array) else float_dtype()
     return stencil_at(
         profile,
         jnp.asarray(phase, dtype),

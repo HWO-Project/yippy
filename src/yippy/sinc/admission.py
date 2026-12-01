@@ -4,6 +4,7 @@ import math
 from decimal import Decimal
 
 import numpy as np
+from hwoutils.leaves import require_range
 
 from yippy.sinc.domain import MAX_GEOMETRY_LOD, MIN_GEOMETRY_LOD, normal_or_zero
 from yippy.sinc.evidence import Reason
@@ -153,8 +154,7 @@ def plan_spacing(reference_nm, minimum_nm, support_extent, decimals=6, *, profil
         and 0 < minimum_nm <= reference_nm
     ):
         raise ValueError("need 0 < minimum <= reference wavelength")
-    if not all(math.isfinite(v) and v > 0 for v in support_extent):
-        raise ValueError("support widths must be positive")
+    require_range("support widths", tuple(support_extent), 0.0, open_low=True)
     longest = max(support_extent)
     limit = profile.margin_limit / sampling_ratio(
         reference_nm, minimum_nm, longest, 1.0

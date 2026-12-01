@@ -15,9 +15,7 @@ def array_namespace(*values):
     Returns:
         ``jax.numpy`` if any leaf is a JAX array or tracer, else ``numpy``.
     """
-    if any(
-        isinstance(v, (jax.Array, jax.core.Tracer)) for v in jax.tree.leaves(values)
-    ):
+    if any(isinstance(v, jax.Array) for v in jax.tree.leaves(values)):
         return jnp
     return np
 
