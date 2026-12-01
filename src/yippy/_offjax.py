@@ -6,7 +6,7 @@ import jax.numpy as jnp
 import numpy as np
 from hwoutils.leaves import HostGrid, is_traced
 from hwoutils.precision import float_dtype, like
-from jax import device_put, shard_map, vmap
+from jax import device_put, shard_map
 from jax.experimental import mesh_utils
 from jax.sharding import Mesh
 from jax.sharding import PartitionSpec as P
@@ -25,6 +25,9 @@ from .sampling import fraction_image
 # A source this close beyond the hull (relative to its radius) is on it: the
 # radii of a single-precision table carry rounding of about 1e-7.
 _DOMAIN_TOL = 1e-6
+
+# Sources read per step of the off-axis PSF map; bounds the compiled temporaries.
+_SOURCE_CHUNK = 8
 
 
 def _hull_halfplanes(offsets, x_symmetric, y_symmetric):
@@ -231,7 +234,11 @@ class OffJAX(OffAx, eqx.Module):
 
     @eqx.filter_jit
     def _create_psfs(self, x, y):
-        return vmap(self._create_psf)(x, y)
+        # One source needs about 100 MiB of FFT temporaries at 256 pixels, so a
+        # full vmap holds them for every source at once. Chunks bound them.
+        return jax.lax.map(
+            lambda xy: self._create_psf(*xy), (x, y), batch_size=_SOURCE_CHUNK
+        )
 
     def in_source_domain(self, x, y):
         """Whether positions lie inside the hull of the tabulated source nodes.
