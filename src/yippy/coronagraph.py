@@ -715,8 +715,13 @@ class Coronagraph(AbstractTableCoronagraph):
         Returns:
             Dict with the bytes ``resident``, ``scratch`` and ``total``.
         """
+        return self._scene_estimate(mask)[0]
+
+    def _scene_estimate(self, mask=None):
+        """The byte estimate and, on the blend route, the plan it was sized from."""
         backend = self._offaxis_backend
         itemsize = jnp.dtype(float_dtype()).itemsize
+        plan = None
         if self._prefiltered_scene():
             coefficients = backend.reader.coefficients
             resident = (
@@ -735,8 +740,13 @@ class Coronagraph(AbstractTableCoronagraph):
             # The cube is gathered on the host, then copied to the device.
             scratch = resident + batch
         else:
-            return BlendSceneOperator.size_bytes(backend, self.scene_grid, mask)
-        return {"resident": resident, "scratch": scratch, "total": resident + scratch}
+            plan = BlendSceneOperator.build_plan(backend, self.scene_grid, mask)
+            return BlendSceneOperator.size_from_plan(plan, backend), plan
+        return {
+            "resident": resident,
+            "scratch": scratch,
+            "total": resident + scratch,
+        }, plan
 
     def _host_for_scene(self):
         """The host tables with the symmetric quarter storage the dense route needs."""
@@ -774,8 +784,9 @@ class Coronagraph(AbstractTableCoronagraph):
         Raises:
             hwoutils.memory.MemoryLimit: The estimate exceeds ``max_bytes``.
         """
+        plan = None
         if max_bytes is not None:
-            estimate = self.scene_operator_bytes(mask)
+            estimate, plan = self._scene_estimate(mask)
             logger.info(
                 f"Scene operator estimate: {estimate['resident'] / 1e9:.2f} GB "
                 f"resident, {estimate['scratch'] / 1e9:.2f} GB scratch."
@@ -796,7 +807,11 @@ class Coronagraph(AbstractTableCoronagraph):
         else:
             return SceneCoronagraph(
                 self,
-                (BlendSceneOperator.from_backend(backend, self.scene_grid, mask=mask),),
+                (
+                    BlendSceneOperator.from_backend(
+                        backend, self.scene_grid, mask=mask, plan=plan
+                    ),
+                ),
             )
         if mask is not None:
             operator = MaskedSceneOperator(operator, mask)

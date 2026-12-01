@@ -562,3 +562,28 @@ def test_plan_reader_pads_without_changing_the_plan(syn_coro_2d):
     )
     for a, b in zip(direct, padded, strict=True):
         np.testing.assert_array_equal(np.asarray(a), np.asarray(b)[:3])
+
+
+@pytest.mark.parametrize("fixture", ["syn_coro_1d", "syn_coro_2d"])
+def test_open_builds_the_blend_plan_once(fixture, request, monkeypatch):
+    """Fails if the size estimate and the build each build the blend plan."""
+    import yippy.scene as scene
+
+    coro = request.getfixturevalue(fixture)
+    real = scene._blend_plan
+    calls = []
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(scene, "_blend_plan", counted)
+    coro.with_scene_operator()
+    assert len(calls) == 1
+    calls.clear()
+    # The estimate alone still builds one plan; with no budget there is no estimate.
+    coro.scene_operator_bytes()
+    assert len(calls) == 1
+    calls.clear()
+    coro.with_scene_operator(max_bytes=None)
+    assert len(calls) == 1
