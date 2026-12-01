@@ -237,6 +237,35 @@ def test_scene_coronagraph_sums_its_operators(syn_coro_2d):
     assert bool(jnp.all(jnp.isfinite(refused.image.data)))
 
 
+def test_scene_operator_is_declared_achromatic_and_ignores_the_wavelength(
+    syn_coro_2d,
+):
+    """Fails if the declaration is withdrawn or the render reads the wavelength.
+
+    The declaration lets a caller sum the scenes of several wavelengths before
+    one render, so it must match the trace: no equation of the traced render
+    takes the wavelength.
+    """
+    model = syn_coro_2d.with_scene_operator()
+    assert SceneCoronagraph.scene_operator_achromatic is True
+    assert model.scene_operator_achromatic is True
+    assert model.with_operators().scene_operator_achromatic is True
+    grid = model.grid
+
+    def render(wavelength_nm, data):
+        scene = Image(data, model.scene_grid, (), Measure.integral(), "flux")
+        return model.render_scene(scene, wavelength_nm, grid=grid)
+
+    dtype = model._offaxis_backend.flat_psfs.dtype
+    jaxpr = jax.make_jaxpr(render)(
+        jax.ShapeDtypeStruct((), dtype),
+        jax.ShapeDtypeStruct(model.scene_grid.shape, dtype),
+    ).jaxpr
+    wavelength = jaxpr.invars[0]
+    assert wavelength not in jaxpr.outvars
+    assert not any(wavelength in eqn.invars for eqn in jaxpr.eqns)
+
+
 def _disjoint_masks(grid):
     """A checkerboard of 4-cell tiles and its complement on a source grid."""
     row, col = np.indices(grid.shape)

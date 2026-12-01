@@ -5,6 +5,7 @@ import warnings
 from copy import copy
 from dataclasses import fields, replace
 from math import pi
+from typing import ClassVar
 
 import equinox as eqx
 import interpax
@@ -837,10 +838,16 @@ class SceneCoronagraph(Coronagraph, AbstractSceneCoronagraph):
     cover disjoint sources. A valid scene has finite lit cells wholly inside
     ``scene_grid``, with the resampled flux covered by the operators.
 
+    The operators take only the flux and the source grid, so the render never
+    reads the wavelength for any construction.
+
     Attributes:
+        scene_operator_achromatic: True, because the render never reads the
+            wavelength.
         operators: Scene operators whose images are summed.
     """
 
+    scene_operator_achromatic: ClassVar[bool] = True
     operators: tuple[AbstractSceneOperator, ...]
     _source_grid: PixelGrid = eqx.field(static=True)
 
