@@ -1,10 +1,15 @@
-"""Stored off-axis backends: the layout arrays and 200 PSF reads of each layout.
+"""Stored off-axis backends: the layout arrays and 200 PSF reads of each case.
 
-The four layouts are a radially symmetric table, a quarter table that holds the
-origin, a quarter table that starts off the axes (so both mirror images are
-added) and a full table with negative offsets. Each is built from synthetic
-arrays without files. The host record is checked on the NumPy class, and the
-device arrays and the reads on the JAX class, in both precision lanes.
+The first four cases are a radially symmetric table, a quarter table that holds the
+origin, a quarter table that starts off the axes (so both mirror images are added)
+and a full table with negative offsets. Two more rebin the stored PSFs: the
+off-axis quarter table to a 4 by 4 grid, and the quarter table read as pixel means.
+Each is built from synthetic arrays without files. The host record is checked on
+the NumPy class, and the device arrays and the reads on the JAX class, in both
+precision lanes.
+
+The 200 read positions are stored with the outputs and fed back to the reads, so
+only the arithmetic of the reads can differ between platforms.
 
 Regenerate one lane's values by running this file under that lane with
 ``YIPPY_REGEN_GOLDEN=1``.
@@ -16,7 +21,7 @@ from pathlib import Path
 import jax
 import numpy as np
 import pytest
-from hwoutils.testing import ulps
+from hwoutils.testing import PeakUlps, stored_reference
 from optixstuff.grids import Frame, PixelGrid
 
 from yippy._offax import OffAx
@@ -26,12 +31,12 @@ STORED = Path(__file__).parent / "data" / "offaxis_stored.npz"
 N_READS = 200
 NPIX = 8
 
-# Roundings allowed per float leaf, at the leaf's peak magnitude. Basis:
-# floating-point. The stored reads are CPU output of one machine (the code
-# before the layout record was introduced reproduces them bitwise on that
-# machine); a different platform vectorizes the FFT differently, so a few
-# roundings of the final sums are allowed.
-_ROUNDINGS = 64
+# Roundings allowed per float leaf, at the leaf's peak magnitude. Basis: the stored
+# values are CPU output, and a rerun on the same machine reproduces every leaf
+# bitwise. Another XLA build vectorizes the FFT frequencies and the interpolation
+# sums differently, so 64 roundings is the allowance for that vectorization, the
+# same as in the orbix and tiptilt pins; it is not a measured Linux maximum.
+_BOUND = PeakUlps(64)
 
 HOST_LEAVES = (
     "flat_psfs",
@@ -67,6 +72,21 @@ LAYOUTS = {
 }
 
 
+# Stored cases: the layout each one is built from and the options it passes.
+CASES = {
+    "radial": ("radial", {}),
+    "quarter": ("quarter", {}),
+    "quarter_off_axis": ("quarter_off_axis", {}),
+    "full": ("full", {}),
+    "quarter_off_axis_downsampled": (
+        "quarter_off_axis",
+        {"downsample_shape": (4, 4)},
+    ),
+    "quarter_mean": ("quarter", {"sample_kind": "mean"}),
+}
+LAYOUT_KINDS = ("1d", "2dq", "2df")
+
+
 def _grid():
     return PixelGrid.focal(NPIX, 0.25, Frame(500.0, 6.0, "circumscribed"))
 
@@ -75,72 +95,70 @@ def _psfs(n):
     return np.random.default_rng(0).random((n, NPIX, NPIX))
 
 
-def _build(cls, name):
+def _build(cls, name, **options):
     offsets, x_symmetric, y_symmetric = LAYOUTS[name]
-    return cls(_psfs(len(offsets)), offsets, _grid(), x_symmetric, y_symmetric)
+    return cls(
+        _psfs(len(offsets)), offsets, _grid(), x_symmetric, y_symmetric, **options
+    )
 
 
-def _positions(backend):
+def _draw_positions(backend):
     rng = np.random.default_rng(0)
     x_max, y_max = backend.source_extent_lod
     return rng.uniform(-x_max, x_max, N_READS), rng.uniform(-y_max, y_max, N_READS)
 
 
-def _leaves(name):
+def _stored_positions(lane, case):
+    with np.load(STORED) as stored:
+        return stored[f"{lane}/{case}/x"], stored[f"{lane}/{case}/y"]
+
+
+def _leaves(case, positions):
+    """Return every leaf of one case; ``positions`` is None to draw them."""
+    layout, options = CASES[case]
     out = {}
-    host = _build(OffAx, name)
+    host = _build(OffAx, layout, **options)
     for key in HOST_LEAVES:
         out[f"host.{key}"] = np.asarray(getattr(host, key))
-    out["host.layout"] = np.asarray(str(host.type))
+    out["host.layout"] = np.asarray(LAYOUT_KINDS.index(host.type))
     out["host.n_psfs"] = np.asarray(host.n_psfs)
-    backend = _build(OffJAX, name)
+    backend = _build(OffJAX, layout, **options)
     for key in (*HOST_LEAVES, "kx", "ky"):
         out[f"jax.{key}"] = np.asarray(getattr(backend, key))
-    out["jax.layout"] = np.asarray(str(backend.type))
+    out["jax.layout"] = np.asarray(LAYOUT_KINDS.index(backend.type))
     out["jax.n_psfs"] = np.asarray(backend.n_psfs)
     out["jax.source_radius_lod"] = np.asarray(backend.source_radius_lod)
     out["jax.source_extent_lod"] = np.asarray(backend.source_extent_lod)
-    x, y = _positions(backend)
+    x, y = _draw_positions(backend) if positions is None else positions
     out["x"], out["y"] = x, y
     out["reads"] = np.asarray(backend.create_psfs(x, y).data)
     return out
 
 
-@pytest.mark.parametrize("name", sorted(LAYOUTS))
-def test_offaxis_backend_matches_the_stored_arrays_and_reads(name):
-    """Fails if a layout's arrays, index map or 200 PSF reads depart from the store.
+def test_offaxis_backend_matches_the_stored_arrays_and_reads(precision):
+    """Fails if a case's arrays, index map or 200 PSF reads depart from the store.
 
-    Basis: stored CPU output made before the layout code was restructured. Integer
-    and string leaves compare exactly; the host record and the casts to the lane's
-    dtype are copies, flips and inserts and compare exactly as well. Float leaves
-    that are computed on device (reads, FFT frequencies) compare to
-    ``ulps(64, peak)`` of the leaf, which allows a different platform's
-    vectorization. The layouts cover the radial, quarter (with and without the
-    origin, which adds one or two mirror images) and full tables.
+    Basis: stored CPU output made before the layout code was restructured, which
+    this code reproduces bitwise on the machine that made it. Integer leaves (the
+    layout kind, counts, indices) compare exactly; the host record and the casts to
+    the lane's dtype are copies, flips and inserts. Float leaves compare to
+    ``PeakUlps(64)`` of the leaf, which allows another XLA build's vectorization of
+    the FFT frequencies and the interpolation sums. The read positions are stored
+    and fed back to the reads, so a platform's rounding in drawing them cannot
+    reach the comparison. The cases cover the radial, quarter (with and without the
+    origin, which adds one or two mirror images) and full tables, a rebin of the
+    stored PSFs to a 4 by 4 grid, and the pixel-mean sampling convention.
     """
     if jax.default_backend() != "cpu":
         pytest.skip("the stored values are CPU output")
-    lane = "f64" if jax.config.jax_enable_x64 else "f32"
-    leaves = _leaves(name)
-    prefix = f"{lane}/{name}/"
-    if os.environ.get("YIPPY_REGEN_GOLDEN"):
-        old = dict(np.load(STORED)) if STORED.exists() else {}
-        old = {k: v for k, v in old.items() if not k.startswith(prefix)}
-        old.update({prefix + k: v for k, v in leaves.items()})
-        STORED.parent.mkdir(exist_ok=True)
-        np.savez_compressed(STORED, **old)
-    stored = np.load(STORED)
-    keys = sorted(k[len(prefix) :] for k in stored.files if k.startswith(prefix))
-    assert keys == sorted(leaves)
-    for key in keys:
-        want, got = stored[prefix + key], leaves[key]
-        assert got.dtype == want.dtype and got.shape == want.shape, key
-        computed = key in ("reads", "jax.kx", "jax.ky")
-        if np.issubdtype(want.dtype, np.inexact) and computed:
-            atol = float(ulps(_ROUNDINGS, np.abs(want).max(initial=0.0)))
-            np.testing.assert_allclose(got, want, rtol=0, atol=atol, err_msg=key)
-        else:
-            np.testing.assert_array_equal(got, want, err_msg=key)
+    lane = np.dtype(precision).name
+    regenerate = os.environ.get("YIPPY_REGEN_GOLDEN") == "1"
+    values = {}
+    for case in CASES:
+        positions = None if regenerate else _stored_positions(lane, case)
+        for key, leaf in _leaves(case, positions).items():
+            values[f"{case}/{key}"] = leaf
+    stored_reference(STORED, lane, values, _BOUND, "YIPPY_REGEN_GOLDEN")
 
 
 @pytest.mark.parametrize(
