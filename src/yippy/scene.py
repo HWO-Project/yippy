@@ -2,6 +2,7 @@
 
 import math
 from dataclasses import dataclass
+from functools import partial
 
 import equinox as eqx
 import jax
@@ -208,15 +209,36 @@ class _BlendPlan:
         return max(build, 4 * planes)
 
 
-def _read_plan(backend):
-    """Close over host offsets, then read at the dtype of each source position."""
+def _plan_operands(backend):
+    """Host offsets and static switches of one backend's source-read plan."""
     scale = float(backend.pixel_scale_arcsec.value)
     xsym, ysym = bool(backend.x_symmetric), bool(backend.y_symmetric)
     if backend.type == "1d":
-        x_offsets, y_offsets = map(np.asarray, (backend.x_offsets, backend.y_offsets))
-        indices = jnp.asarray(backend.offset_to_flat_idx)
+        offsets = tuple(
+            np.asarray(a)
+            for a in (backend.x_offsets, backend.y_offsets, backend.offset_to_flat_idx)
+        )
+    else:
+        offsets = (
+            np.asarray(backend.flat_x_offsets),
+            np.asarray(backend.flat_y_offsets),
+            None,
+        )
+    return offsets, (scale, xsym, ysym, backend.type)
 
-        def read(x, y):
+
+@partial(jax.jit, static_argnames=("switches",))
+def _read_plan_chunk(x, y, offsets, switches):
+    """Read the plan of a chunk of positions, one compile per shape and backend kind.
+
+    The offsets are arguments, not closed-over constants, so that a second product
+    of the same table shape reuses the compiled reader.
+    """
+    scale, xsym, ysym, kind = switches
+    x_offsets, y_offsets, indices = offsets
+
+    def read(x, y):
+        if kind == "1d":
             return separable_read_plan(
                 x,
                 y,
@@ -228,25 +250,18 @@ def _read_plan(backend):
                 ysym,
                 "1d",
             )
-
-    else:
-        x_offsets, y_offsets = map(
-            np.asarray, (backend.flat_x_offsets, backend.flat_y_offsets)
+        return idw_read_plan(
+            x,
+            y,
+            scale,
+            like(x_offsets, x),
+            like(y_offsets, y),
+            xsym,
+            ysym,
+            kind,
         )
 
-        def read(x, y):
-            return idw_read_plan(
-                x,
-                y,
-                scale,
-                like(x_offsets, x),
-                like(y_offsets, y),
-                xsym,
-                ysym,
-                backend.type,
-            )
-
-    return read
+    return jax.vmap(read)(x, y)
 
 
 def _blend_plan(backend, grid, valid, itemsize):
@@ -262,17 +277,15 @@ def _blend_plan(backend, grid, valid, itemsize):
     def read_all(backend, grid):
         xg, yg = grid.coordinates()
         xs, ys = np.asarray(xg, np.float64).ravel(), np.asarray(yg, np.float64).ravel()
-        read = jax.jit(jax.vmap(_read_plan(backend)))
-        parts = [
-            [
-                np.asarray(a)
-                for a in read(
-                    jnp.asarray(xs[i : i + _PLAN_CHUNK]),
-                    jnp.asarray(ys[i : i + _PLAN_CHUNK]),
-                )
-            ]
-            for i in range(0, xs.size, _PLAN_CHUNK)
-        ]
+        offsets, switches = _plan_operands(backend)
+        # Every chunk is padded to _PLAN_CHUNK so the reader compiles once.
+        parts = []
+        for i in range(0, xs.size, _PLAN_CHUNK):
+            cx, cy = xs[i : i + _PLAN_CHUNK], ys[i : i + _PLAN_CHUNK]
+            pad = _PLAN_CHUNK - cx.size
+            cx, cy = (np.pad(c, (0, pad), mode="edge") for c in (cx, cy))
+            out = _read_plan_chunk(jnp.asarray(cx), jnp.asarray(cy), offsets, switches)
+            parts.append([np.asarray(a)[: _PLAN_CHUNK - pad] for a in out])
         return xs, ys, parts
 
     # The plan is a host float64 table; the operator narrows it once on upload.

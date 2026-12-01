@@ -509,3 +509,51 @@ def test_a_read_is_zero_beyond_the_stored_windows(tmp_path, kind, source_lod, ou
         rtol=0,
         atol=float(roundoff(peak, n_ops=128, dtype=read.dtype)),
     )
+
+
+@pytest.mark.parametrize("fixture", ["syn_coro_1d", "syn_coro_2d"])
+def test_plan_reader_compiles_once_across_builds(fixture, request):
+    """Fails if a second build of the same table shape recompiles the plan reader."""
+    from yippy.scene import _read_plan_chunk
+
+    coro = request.getfixturevalue(fixture)
+    backend = coro._offaxis_backend
+    BlendSceneOperator.size_bytes(backend, coro.grid)
+    compiled = _read_plan_chunk._cache_size()
+    assert compiled >= 1
+    # A distinct backend object (a second open of the product) and a second build.
+    BlendSceneOperator.size_bytes(copy.copy(backend), coro.grid)
+    BlendSceneOperator.from_backend(copy.copy(backend), coro.grid)
+    assert _read_plan_chunk._cache_size() == compiled
+
+
+def test_plan_reader_pads_without_changing_the_plan(syn_coro_2d):
+    """Fails if padding the last chunk to the fixed size changes a position's plan."""
+    from yippy._jax_funcs import idw_read_plan
+    from yippy.scene import _plan_operands, _read_plan_chunk
+
+    backend = syn_coro_2d._offaxis_backend
+    offsets, switches = _plan_operands(backend)
+    scale, xsym, ysym, kind = switches
+    x = jnp.asarray([0.3, -1.1, 2.0])
+    y = jnp.asarray([0.7, 0.2, -1.5])
+    direct = jax.vmap(
+        lambda a, b: idw_read_plan(
+            a,
+            b,
+            scale,
+            jnp.asarray(offsets[0]),
+            jnp.asarray(offsets[1]),
+            xsym,
+            ysym,
+            kind,
+        )
+    )(x, y)
+    padded = _read_plan_chunk(
+        jnp.pad(x, (0, 5), mode="edge"),
+        jnp.pad(y, (0, 5), mode="edge"),
+        offsets,
+        switches,
+    )
+    for a, b in zip(direct, padded, strict=True):
+        np.testing.assert_array_equal(np.asarray(a), np.asarray(b)[:3])
