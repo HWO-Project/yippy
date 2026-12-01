@@ -6,6 +6,7 @@ import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
+from hwoutils.leaves import is_traced
 from hwoutils.precision import float_dtype, like
 
 from yippy.sinc._types import Boolean, check_static
@@ -522,7 +523,7 @@ def lattice_phase_start(profile, query, origin, spacing, size, reflected):
     Returns:
         Tuple of the local phase and the first tap per axis.
     """
-    if not isinstance(query, jax.Array):
+    if not (isinstance(query, jax.Array) or is_traced(query)):
         points = np.asarray(query, dtype=np.float64)
         clean = np.where(np.abs(points) < np.finfo(np.float64).tiny, 0.0, points)
         difference = clean - origin
@@ -618,7 +619,11 @@ def read_stencil(
         The ``Stencil`` of nodes, weights and validity for the read.
     """
     phase, first = lattice_phase_start(profile, query, origin, spacing, size, reflected)
-    dtype = query.dtype if isinstance(query, jax.Array) else float_dtype()
+    dtype = (
+        query.dtype
+        if isinstance(query, jax.Array) or is_traced(query)
+        else float_dtype()
+    )
     return stencil_at(
         profile,
         jnp.asarray(phase, dtype),

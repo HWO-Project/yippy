@@ -3,6 +3,7 @@
 import jax
 import jax.numpy as jnp
 import numpy as np
+from hwoutils.leaves import is_traced
 from optixstuff.grids import PixelGrid
 
 
@@ -15,7 +16,7 @@ def array_namespace(*values):
     Returns:
         ``jax.numpy`` if any leaf is a JAX array or tracer, else ``numpy``.
     """
-    if any(isinstance(v, jax.Array) for v in jax.tree.leaves(values)):
+    if any(isinstance(v, jax.Array) or is_traced(v) for v in jax.tree.leaves(values)):
         return jnp
     return np
 
