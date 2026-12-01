@@ -580,7 +580,6 @@ def test_public_images_carry_header_grid(syn_coro_1d):
         coro._offaxis_backend(1.0 * lod, 0.0 * lod),
         coro._offaxis_backend.get_psf_by_offset_idx(2, 0),
         batch_source,
-        coro._offaxis_backend.create_psfs_parallel(jnp.array([1.0]), jnp.array([0.0])),
         native_star,
         batch_star,
         eqx.filter_jit(lambda x, y: coro.source_psfs(None, x, y))(

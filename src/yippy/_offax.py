@@ -1,6 +1,8 @@
 """Package loading and coordinate handling for off-axis PSFs."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from enum import StrEnum
+from typing import Any
 
 import astropy.units as u
 import numpy as np
@@ -17,6 +19,182 @@ from optixstuff.grids import (
 
 from .logger import logger
 from .sampling import fraction_image, sample_units
+
+
+class LayoutKind(StrEnum):
+    """Layout of the tabulated source offsets.
+
+    A member equals its string value, so ``backend.type == "1d"`` keeps working.
+
+    Attributes:
+        RADIAL: Offsets along one axis; the response is radially symmetric.
+        QUARTER: Non-negative offsets on a grid; the response is mirror symmetric.
+        FULL: Offsets on both sides of each axis.
+    """
+
+    RADIAL = "1d"
+    QUARTER = "2dq"
+    FULL = "2df"
+
+
+@dataclass(frozen=True)
+class OffaxisRecord:
+    """Host arrays of a prepared off-axis table.
+
+    Attributes:
+        layout: Layout of the source offsets.
+        grid: Pixel-center geometry of the stored PSFs, after any downsampling.
+        measure: Measure of the stored samples.
+        flat_psfs: Stored PSFs, one image per source node, mirror images included.
+        flat_offsets: Source offsets (x, y) of the stored PSFs in lambda/D.
+        x_offsets: Sorted unique x offsets.
+        y_offsets: Sorted unique y offsets.
+        x_inds: Index into ``x_offsets`` of each stored PSF.
+        y_inds: Index into ``y_offsets`` of each stored PSF.
+        offset_to_flat_idx: Stored PSF index at each (x, y) index pair, or -1.
+        x_range: Minimum and maximum x offsets.
+        y_range: Minimum and maximum y offsets.
+        n_psfs: Number of stored PSFs.
+        psf_shape: Shape of one stored PSF.
+    """
+
+    layout: LayoutKind
+    grid: PixelGrid
+    measure: Any
+    flat_psfs: np.ndarray
+    flat_offsets: np.ndarray
+    x_offsets: np.ndarray
+    y_offsets: np.ndarray
+    x_inds: np.ndarray
+    y_inds: np.ndarray
+    offset_to_flat_idx: np.ndarray
+    x_range: np.ndarray
+    y_range: np.ndarray
+    n_psfs: int
+    psf_shape: tuple[int, ...]
+
+
+def _mirror_axis(offsets, psfs, axis):
+    """Add the mirror image across the axis line of the nodes nearest to it.
+
+    Args:
+        offsets: Source offsets (x, y), shape (N, 2).
+        psfs: Stored PSFs, shape (N, ny, nx).
+        axis: 0 to mirror the nodes of smallest x to negative x, 1 for y.
+
+    Returns:
+        The offsets and PSFs with the mirrored nodes inserted first.
+    """
+    nearest = np.min(offsets[:, axis])
+    along = np.unique(offsets[:, 1 - axis])
+    mirrored = np.empty((len(along), 2), offsets.dtype)
+    mirrored[:, axis] = -nearest
+    mirrored[:, 1 - axis] = along
+    images = np.flip(psfs[offsets[:, axis] == nearest], axis=2 - axis)
+    return np.insert(offsets, 0, mirrored, axis=0), np.insert(psfs, 0, images, axis=0)
+
+
+def prepare_offaxis(
+    psfs,
+    offsets,
+    grid: PixelGrid,
+    downsample_shape: tuple[int, int] | None = None,
+    *,
+    sample_kind="point",
+) -> OffaxisRecord:
+    """Prepare the interpolation geometry of shipped off-axis samples on the host.
+
+    A quarter table that does not hold the axes is completed with the mirror
+    images of its first nodes, and the PSFs are rebinned when ``downsample_shape``
+    is given.
+
+    Args:
+        psfs: Shipped off-axis PSF samples, one native image per source offset.
+        offsets: Source offsets (x, y) in lambda/D, one row per PSF.
+        grid: Pixel-center geometry of the native images in the package
+            reference frame.
+        downsample_shape: Optional (ny, nx) target shape for the stored PSFs.
+        sample_kind: How stored pixel values sample the image: ``"point"``,
+            ``"integral"`` or ``"mean"``.
+
+    Returns:
+        The host record of the table.
+
+    Raises:
+        NotImplementedError: If the offsets vary along y only.
+        ValueError: If ``downsample_shape`` does not reduce both axes alike.
+    """
+    psfs = psfs.astype(psfs.dtype.newbyteorder("="), copy=False)
+    measure, factor = sample_units(sample_kind, grid)
+    if sample_kind == "mean":
+        psfs = psfs * factor
+    offsets_x = np.unique(offsets[:, 0])
+    offsets_y = np.unique(offsets[:, 1])
+
+    if len(offsets_x) == 1:
+        raise NotImplementedError(
+            "Off-axis tables that vary along y only are not supported: their PSFs"
+            " probably need a 90 degree rotation, and no product exists to verify it."
+        )
+    elif len(offsets_y) == 1:
+        logger.info("Off-axis response is radially symmetric")
+        layout = LayoutKind.RADIAL
+    elif np.min(offsets) >= 0:
+        logger.info("Off-axis response is quarterly symmetric")
+        layout = LayoutKind.QUARTER
+        # The interpolation needs nodes on both sides of each axis line.
+        if 0 not in offsets_x:
+            offsets, psfs = _mirror_axis(offsets, psfs, 0)
+        if 0 not in offsets_y:
+            offsets, psfs = _mirror_axis(offsets, psfs, 1)
+        offsets_x = np.unique(offsets[:, 0])
+        offsets_y = np.unique(offsets[:, 1])
+    else:
+        logger.info("Off-axis response is full 2D")
+        layout = LayoutKind.FULL
+
+    # Downsample PSFs if requested
+    out_grid = grid
+    if downsample_shape is not None:
+        ny, nx = grid.shape
+        ty, tx = downsample_shape
+        if min(tx, ty) <= 0 or ty > ny or tx > nx or ny * tx != nx * ty:
+            raise ValueError("downsample_shape must reduce both axes in the same ratio")
+        scale = nx / tx
+        out_grid = replace(
+            grid,
+            shape=downsample_shape,
+            center_x=(grid.center_x + 0.5) / scale - 0.5,
+            center_y=(grid.center_y + 0.5) / scale - 0.5,
+            basis=((grid.step * scale, 0.0), (0.0, grid.step * scale)),
+        )
+        source = fraction_image(psfs, grid, ("source",), measure)
+        rebinned = integrate_footprints(source, footprint_overlap(grid, out_grid))
+        psfs, measure = np.asarray(rebinned.data), rebinned.measure
+
+    # Index map (x_idx, y_idx) -> flat_psfs index, -1 where no PSF is stored. It
+    # avoids a sparse 4D array.
+    x_inds = np.searchsorted(offsets_x, offsets[:, 0])
+    y_inds = np.searchsorted(offsets_y, offsets[:, 1])
+    offset_to_flat_idx = np.full((len(offsets_x), len(offsets_y)), -1, dtype=np.int32)
+    offset_to_flat_idx[x_inds, y_inds] = np.arange(len(offsets), dtype=np.int32)
+
+    return OffaxisRecord(
+        layout=layout,
+        grid=out_grid,
+        measure=measure,
+        flat_psfs=psfs,
+        flat_offsets=offsets,
+        x_offsets=offsets_x,
+        y_offsets=offsets_y,
+        x_inds=x_inds,
+        y_inds=y_inds,
+        offset_to_flat_idx=offset_to_flat_idx,
+        x_range=np.array([offsets_x[0], offsets_x[-1]]),
+        y_range=np.array([offsets_y[0], offsets_y[-1]]),
+        n_psfs=len(offsets),
+        psf_shape=psfs.shape[1:],
+    )
 
 
 class OffAx:
@@ -47,118 +225,25 @@ class OffAx:
             sample_kind: How stored pixel values sample the image: ``"point"``,
                 ``"integral"`` or ``"mean"``.
         """
+        record = prepare_offaxis(
+            psfs, offsets, grid, downsample_shape, sample_kind=sample_kind
+        )
         self.x_symmetric = x_symmetric
         self.y_symmetric = y_symmetric
-        self.grid = grid
-        psfs = psfs.astype(psfs.dtype.newbyteorder("="), copy=False)
-        self.measure, factor = sample_units(sample_kind, grid)
-        if sample_kind == "mean":
-            psfs = psfs * factor
-        offsets_x = np.unique(offsets[:, 0])
-        offsets_y = np.unique(offsets[:, 1])
-
-        if len(offsets_x) == 1:
-            logger.info("Off-axis response is radially symmetric")
-            self.type = "1d"
-            # Instead of handling angles for 1dy, swap the x and y
-            offsets_x, offsets_y = (offsets_y, offsets_x)
-            offsets = np.vstack((offsets_y, offsets_x)).T
-            raise NotImplementedError(
-                "Verify that the PSFs are correct for this case!"
-                " I don't have a test file for this case yet but I think they"
-                " probably need to be rotated by 90 degrees."
-            )
-        elif len(offsets_y) == 1:
-            logger.info("Off-axis response is radially symmetric")
-            self.type = "1d"
-        elif np.min(offsets) >= 0:
-            logger.info("Off-axis response is quarterly symmetric")
-            self.type = "2dq"
-            # Check if 0 is included
-            if 0 not in offsets_x:
-                # Need to mirror the PSFs across the x axis for the interpolation
-                min_x = np.min(offsets_x)
-                # Add the mirrored offset to the original offsets
-                offsets_x = np.insert(offsets_x, 0, -min_x)
-
-                # Get all the PSFs that are at the minimum x value
-                min_x_psfs = psfs[offsets[:, 0] == min_x]
-
-                # Add the mirrored PSFs to the original PSFs
-                psfs = np.insert(psfs, 0, np.flip(min_x_psfs, axis=2), axis=0)
-
-                # Add the mirrored offset to the original offsets
-                new_offsets = np.array(np.meshgrid(-min_x, offsets_y)).T.reshape(-1, 2)
-
-                # Create an array of negative_min_x with the y offsets
-                offsets = np.insert(offsets, 0, new_offsets, axis=0)
-            if 0 not in offsets_y:
-                # Need to mirror the PSFs across the y axis for the interpolation
-                min_y = np.min(offsets_y)
-                offsets_y = np.insert(offsets_y, 0, -min_y)
-
-                # Get all the PSFs that are at the minimum y value
-                min_y_psfs = psfs[offsets[:, 1] == min_y]
-
-                # Add the mirrored PSFs to the original PSFs
-                psfs = np.insert(psfs, 0, np.flip(min_y_psfs, axis=1), axis=0)
-
-                # Add the mirrored offset to the original offsets
-                new_offsets = np.array(np.meshgrid(offsets_x, -min_y)).T.reshape(-1, 2)
-
-                # Create an array of negative_min_x with the y offsets
-                offsets = np.insert(offsets, 0, new_offsets, axis=0)
-        else:
-            logger.info("Off-axis response is full 2D")
-            self.type = "2df"
-
-        # Downsample PSFs if requested
-        if downsample_shape is not None:
-            ny, nx = grid.shape
-            ty, tx = downsample_shape
-            if min(tx, ty) <= 0 or ty > ny or tx > nx or ny * tx != nx * ty:
-                raise ValueError(
-                    "downsample_shape must reduce both axes in the same ratio"
-                )
-            scale = nx / tx
-            self.grid = replace(
-                grid,
-                shape=downsample_shape,
-                center_x=(grid.center_x + 0.5) / scale - 0.5,
-                center_y=(grid.center_y + 0.5) / scale - 0.5,
-                basis=((grid.step * scale, 0.0), (0.0, grid.step * scale)),
-            )
-            source = fraction_image(psfs, grid, ("source",), self.measure)
-            rebinned = integrate_footprints(source, footprint_overlap(grid, self.grid))
-            psfs, self.measure = np.asarray(rebinned.data), rebinned.measure
-
-        self.flat_psfs = psfs
-        self.flat_offsets = offsets
-        self.n_psfs = len(offsets)
-
-        # Create index mapping from (x_idx, y_idx) -> flat_psfs index
-        # This avoids creating a sparse 4D reshaped_psfs array
-        self.x_inds = np.searchsorted(offsets_x, offsets[:, 0])
-        self.y_inds = np.searchsorted(offsets_y, offsets[:, 1])
-
-        # Create a 2D index map: offset_to_flat_idx[x_idx, y_idx] = flat_psf_index
-        # Use -1 to indicate no PSF at that (x_idx, y_idx) combination
-        self.offset_to_flat_idx = np.full(
-            (len(offsets_x), len(offsets_y)), -1, dtype=np.int32
-        )
-        for flat_idx in range(len(offsets)):
-            self.offset_to_flat_idx[self.x_inds[flat_idx], self.y_inds[flat_idx]] = (
-                flat_idx
-            )
-
-        self.x_offsets = offsets_x
-        self.y_offsets = offsets_y
-        # self.offsets = np.array(list(product(self.x_offsets, self.y_offsets)))
-        self.x_range = np.array([self.x_offsets[0], self.x_offsets[-1]])
-        self.y_range = np.array([self.y_offsets[0], self.y_offsets[-1]])
-
-        # Store PSF shape for convenience
-        self.psf_shape = self.flat_psfs.shape[1:]
+        self.type = record.layout
+        self.grid = record.grid
+        self.measure = record.measure
+        self.flat_psfs = record.flat_psfs
+        self.flat_offsets = record.flat_offsets
+        self.n_psfs = record.n_psfs
+        self.x_inds = record.x_inds
+        self.y_inds = record.y_inds
+        self.offset_to_flat_idx = record.offset_to_flat_idx
+        self.x_offsets = record.x_offsets
+        self.y_offsets = record.y_offsets
+        self.x_range = record.x_range
+        self.y_range = record.y_range
+        self.psf_shape = record.psf_shape
 
     @property
     def pixel_scale_arcsec(self):

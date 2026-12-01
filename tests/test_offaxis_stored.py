@@ -141,3 +141,38 @@ def test_offaxis_backend_matches_the_stored_arrays_and_reads(name):
             np.testing.assert_allclose(got, want, rtol=0, atol=atol, err_msg=key)
         else:
             np.testing.assert_array_equal(got, want, err_msg=key)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("radial", "1d"),
+        ("quarter", "2dq"),
+        ("quarter_off_axis", "2dq"),
+        ("full", "2df"),
+    ],
+)
+def test_layout_kind_still_compares_as_its_string(name, value):
+    """Fails if a layout kind stops behaving as the string older callers compare to.
+
+    The coronagraph, the scene operators and the kernels test ``backend.type`` with
+    ``==``, ``in`` over tuples of strings, f-strings and dict keys. The kind must be
+    a ``LayoutKind`` on both classes and hash like its value.
+    """
+    from yippy._offax import LayoutKind
+
+    for cls in (OffAx, OffJAX):
+        kind = _build(cls, name).type
+        assert isinstance(kind, LayoutKind)
+        assert kind == value
+        assert kind in (value, "other")
+        assert f"{kind}" == str(kind) == value
+        assert {value: 1}[kind] == 1
+        assert hash(kind) == hash(value)
+
+
+def test_offsets_that_vary_along_y_only_are_refused():
+    """Fails if a y-only table is accepted instead of refused with its reason."""
+    offsets = np.column_stack([np.zeros(4), np.arange(4.0)])
+    with pytest.raises(NotImplementedError, match="vary along y only"):
+        OffAx(_psfs(4), offsets, _grid(), True, True)

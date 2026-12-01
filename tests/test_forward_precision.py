@@ -351,7 +351,6 @@ def test_stellar_ring_quintic_closure(fits_models):
         "create_psfs_with_info",
         "create_psf",
         "create_psfs",
-        "create_psfs_parallel",
         "source_psfs",
     ],
 )
@@ -449,9 +448,7 @@ def test_sinc_read_closure(sinc_reader, read):
     precision_pair(values, args, bound=float(ulps(128, np.float32(1))))
 
 
-@pytest.mark.parametrize(
-    "method", ["create_psf", "create_psfs", "create_psfs_parallel"]
-)
+@pytest.mark.parametrize("method", ["create_psf", "create_psfs"])
 @pytest.mark.parametrize("kind", ["1d", "2d"])
 def test_fits_backend_closure(fits_models, kind, method):
     """Allow 128 peak-scaled epsilons for the shifted Fourier blends."""

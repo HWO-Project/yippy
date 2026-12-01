@@ -207,7 +207,8 @@ class _YIPData:
         # Shape of the images in the PSFs
         # Use actual PSF shape from offax (accounts for downsampling)
         self.psf_shape = np.array(self.offax.psf_shape)
-        assert self.psf_shape[0] == self.psf_shape[1], "PSF must be square"
+        if self.psf_shape[0] != self.psf_shape[1]:
+            raise ValueError(f"PSF must be square, got shape {tuple(self.psf_shape)}")
         self.npixels = self.psf_shape[0]
 
         self._initialize_profiles()

@@ -6,10 +6,7 @@ import jax.numpy as jnp
 import numpy as np
 from hwoutils.leaves import HostGrid, is_traced
 from hwoutils.precision import float_dtype, like
-from jax import device_put, shard_map
-from jax.experimental import mesh_utils
-from jax.sharding import Mesh
-from jax.sharding import PartitionSpec as P
+from jax import device_put
 from optixstuff.grids import Image, Measure, PixelGrid
 from scipy.spatial import ConvexHull, QhullError
 
@@ -19,7 +16,7 @@ from ._jax_funcs import (
     synthesize_psf_idw,
     synthesize_psf_separable,
 )
-from ._offax import OffAx
+from ._offax import LayoutKind, OffAx, prepare_offaxis
 from .sampling import fraction_image
 
 # A source this close beyond the hull (relative to its radius) is on it: the
@@ -113,7 +110,7 @@ class OffJAX(OffAx, eqx.Module):
     y_symmetric: bool = eqx.field(static=True)
     n_psfs: int = eqx.field(static=True)
     psf_shape: tuple[int, int] = eqx.field(static=True)
-    type: str = eqx.field(static=True)
+    type: LayoutKind = eqx.field(static=True)
     measure: Measure = eqx.field(static=True)
     source_radius_lod: float = eqx.field(static=True)
     source_extent_lod: tuple[float, float] = eqx.field(static=True)
@@ -146,23 +143,25 @@ class OffJAX(OffAx, eqx.Module):
             sample_kind: How stored pixel values sample the image: ``"point"``,
                 ``"integral"`` or ``"mean"``.
         """
-        super().__init__(
-            psfs,
-            offsets,
-            grid,
-            x_symmetric,
-            y_symmetric,
-            downsample_shape,
-            sample_kind=sample_kind,
+        record = prepare_offaxis(
+            psfs, offsets, grid, downsample_shape, sample_kind=sample_kind
         )
+        self.x_symmetric = x_symmetric
+        self.y_symmetric = y_symmetric
+        self.type = record.layout
+        self.grid = record.grid
+        self.measure = record.measure
+        self.n_psfs = record.n_psfs
+        self.psf_shape = record.psf_shape
 
         dtype = float_dtype()
-        self.flat_psfs = device_put(jnp.asarray(self.flat_psfs, dtype))
-        self.flat_x_offsets = device_put(jnp.asarray(self.flat_offsets[:, 0], dtype))
-        self.flat_y_offsets = device_put(jnp.asarray(self.flat_offsets[:, 1], dtype))
-        self.x_offsets = device_put(jnp.asarray(self.x_offsets, dtype))
-        self.y_offsets = device_put(jnp.asarray(self.y_offsets, dtype))
-        self.offset_to_flat_idx = device_put(jnp.asarray(self.offset_to_flat_idx))
+        flat_offsets = record.flat_offsets
+        self.flat_psfs = device_put(jnp.asarray(record.flat_psfs, dtype))
+        self.flat_x_offsets = device_put(jnp.asarray(flat_offsets[:, 0], dtype))
+        self.flat_y_offsets = device_put(jnp.asarray(flat_offsets[:, 1], dtype))
+        self.x_offsets = device_put(jnp.asarray(record.x_offsets, dtype))
+        self.y_offsets = device_put(jnp.asarray(record.y_offsets, dtype))
+        self.offset_to_flat_idx = device_put(jnp.asarray(record.offset_to_flat_idx))
 
         n_pixels = self.flat_psfs.shape[-1]
         n_fft = n_pixels + 2 * blend_pad(n_pixels)
@@ -172,28 +171,28 @@ class OffJAX(OffAx, eqx.Module):
         # The source domain is the hull of the tabulated source positions: a
         # source beyond the outermost node has no data. The stamp is a smaller
         # square, and a node between the two holds its measured wing.
-        offsets = np.asarray(self.flat_offsets, np.float64)
-        self.source_radius_lod = float(np.max(np.hypot(offsets[:, 0], offsets[:, 1])))
+        nodes = np.asarray(flat_offsets, np.float64)
+        self.source_radius_lod = float(np.max(np.hypot(nodes[:, 0], nodes[:, 1])))
         # Host floats, so the scene grid is sized without reading a device array.
         self.source_extent_lod = (
-            float(np.max(np.abs(self.flat_offsets[:, 0]))),
-            float(np.max(np.abs(self.flat_offsets[:, 1]))),
+            float(np.max(np.abs(flat_offsets[:, 0]))),
+            float(np.max(np.abs(flat_offsets[:, 1]))),
         )
         hull = (
             None
-            if self.type == "1d"
-            else _hull_halfplanes(offsets, self.x_symmetric, self.y_symmetric)
+            if self.type == LayoutKind.RADIAL
+            else _hull_halfplanes(nodes, self.x_symmetric, self.y_symmetric)
         )
         self._hull = (
             None
             if hull is None
             else tuple(HostGrid(axis) for axis in (*hull[0].T, hull[1]))
         )
-        self.flat_offsets = device_put(jnp.asarray(self.flat_offsets, dtype))
-        self.x_inds = device_put(jnp.asarray(self.x_inds, jnp.int32))
-        self.y_inds = device_put(jnp.asarray(self.y_inds, jnp.int32))
-        self.x_range = device_put(jnp.asarray(self.x_range, dtype))
-        self.y_range = device_put(jnp.asarray(self.y_range, dtype))
+        self.flat_offsets = device_put(jnp.asarray(flat_offsets, dtype))
+        self.x_inds = device_put(jnp.asarray(record.x_inds, jnp.int32))
+        self.y_inds = device_put(jnp.asarray(record.y_inds, jnp.int32))
+        self.x_range = device_put(jnp.asarray(record.x_range, dtype))
+        self.y_range = device_put(jnp.asarray(record.y_range, dtype))
 
     def _coordinate_dtype(self, x, y):
         return jnp.result_type(self.flat_psfs, *jax.tree.leaves((x, y)))
@@ -202,7 +201,7 @@ class OffJAX(OffAx, eqx.Module):
     def _create_psf(self, x, y):
         pitch = like(self.grid.step, x)
         n_pad = blend_pad(self.flat_psfs.shape[-1])
-        if self.type == "1d":
+        if self.type == LayoutKind.RADIAL:
             return synthesize_psf_separable(
                 x,
                 y,
@@ -309,63 +308,6 @@ class OffJAX(OffAx, eqx.Module):
         x, y = jnp.asarray(x, dtype=dtype), jnp.asarray(y, dtype=dtype)
         return fraction_image(
             self._create_psfs(x, y),
-            self.grid,
-            ("source",),
-            self.measure,
-        )
-
-    def create_psfs_parallel(self, x_vals, y_vals):
-        """Create off-axis PSFs at multiple positions in parallel using shard_map.
-
-        Requires that ``hwoutils.set_host_device_count(N)`` was called at
-        program startup to expose *N* CPU devices to JAX.
-
-        Args:
-            x_vals: Source x positions in lambda/D, shape (N,).
-            y_vals: Source y positions in lambda/D, shape (N,).
-
-        Returns:
-            Native source flux fraction images with leading axis ``source``
-            of length N, computed across the available devices.
-        """
-        dtype = self._coordinate_dtype(x_vals, y_vals)
-        x_vals = jnp.asarray(x_vals, dtype=dtype)
-        y_vals = jnp.asarray(y_vals, dtype=dtype)
-        n_devices = jax.device_count()
-        D = n_devices
-        N = x_vals.shape[0]
-
-        remainder = N % D
-        padding_needed = (D - remainder) if remainder != 0 else 0
-
-        if padding_needed > 0:
-            x_vals_padded = jnp.pad(x_vals, (0, padding_needed), constant_values=0)
-            y_vals_padded = jnp.pad(y_vals, (0, padding_needed), constant_values=0)
-        else:
-            x_vals_padded = x_vals
-            y_vals_padded = y_vals
-
-        mesh = Mesh(
-            mesh_utils.create_device_mesh([D]),
-            axis_names=("i",),
-        )
-
-        psfs_padded = shard_map(
-            self._create_psfs,
-            mesh=mesh,
-            in_specs=(P("i"), P("i")),
-            out_specs=P("i"),
-            # The output is sharded, with no replication to check.
-            check_vma=False,
-        )(x_vals_padded, y_vals_padded)
-
-        if padding_needed > 0:
-            psfs = psfs_padded[:N]
-        else:
-            psfs = psfs_padded
-
-        return fraction_image(
-            psfs,
             self.grid,
             ("source",),
             self.measure,

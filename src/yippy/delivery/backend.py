@@ -7,7 +7,7 @@ import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
-from hwoutils.leaves import as_bulk_leaf, as_float_leaf, canonical
+from hwoutils.leaves import as_bulk_leaf, as_float_leaf, canonical, is_traced
 from hwoutils.precision import like
 from lod_unit import lod
 from optixstuff.grids import Measure, PixelGrid
@@ -339,7 +339,7 @@ class DeliveryBackend(eqx.Module):
         )
 
     def _require(self, result):
-        if self.reader is not None and not isinstance(result.accepted, jax.core.Tracer):
+        if self.reader is not None and not is_traced(result.accepted):
             require_read(result)
         return result.intensity
 
@@ -377,18 +377,6 @@ class DeliveryBackend(eqx.Module):
             ("source",),
             self.measure,
         )
-
-    def create_psfs_parallel(self, x_vals, y_vals):
-        """Use the same bounded batch route; parallel tuning is not provided.
-
-        Args:
-            x_vals: Source x positions in lambda0/D, a vector of length N.
-            y_vals: Source y positions in lambda0/D, a vector of the same length.
-
-        Returns:
-            The same images as ``create_psfs``.
-        """
-        return self.create_psfs(x_vals, y_vals)
 
     def __call__(self, x, y):
         """Accept reference-unit quantities at the host compatibility boundary.

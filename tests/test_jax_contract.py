@@ -53,19 +53,6 @@ def test_single_and_batched_synthesis_agree(syn_coro_1d):
         )
 
 
-def test_the_parallel_path_agrees_with_the_batched_one(syn_coro_1d):
-    """The parallel helper is an optimization, so it must change no value."""
-    coro = syn_coro_1d
-    xs = np.array([x for x, _ in POSITIONS])
-    ys = np.array([y for _, y in POSITIONS])
-
-    batched = np.asarray(coro.source_psfs(None, xs, ys, grid=None).image.data)
-    parallel = np.asarray(coro._offaxis_backend.create_psfs_parallel(xs, ys).data)
-    assert np.allclose(batched, parallel, atol=1e-6 * batched.max()), (
-        "the parallel path returns different PSFs from the batched path"
-    )
-
-
 @pytest.mark.parametrize("diameter", [0.0, 0.1])
 def test_a_traced_stellar_diameter_runs_and_matches_eager(syn_eqx_1d, diameter):
     """Core mean intensity stays correct when its diameter argument is traced.
