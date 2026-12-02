@@ -264,7 +264,7 @@ under the label of its product.
 
 Installed in an `Observatory`, the identifier is compared with the one on the
 telescope pupil. Equal known names give `pupil_match == "matched"`, two known
-and different names raise `StampMismatchError` when the `Observatory` is built,
+and different names raise `hwoutils.provenance.StampMismatchError` when the `Observatory` is built,
 and an unknown name on either side gives `"unverified"`.
 
 ```python
