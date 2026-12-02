@@ -24,7 +24,7 @@ import pytest
 from astropy import units as u
 from astropy.io import fits
 from hwoutils.numerics import eps
-from hwoutils.provenance import StampMismatchError, compare_stamps, require_stamps
+from hwoutils.provenance import StampMismatchError, check_stamps, compare_stamps
 from lod_unit import lod
 from optixstuff.apertures import Circular
 from optixstuff.grids import Frame, Measure, PixelGrid
@@ -197,7 +197,7 @@ def test_built_at_reports_known_jitter_and_source_mismatches(stamp_package):
         ("stellar.jitter_mas", "f64:0x1.0000000000000p+0", "f64:0x1.0000000000000p+1"),
     )
     with pytest.raises(StampMismatchError, match=r"stellar\.jitter_mas"):
-        require_stamps(a.built_at, b.built_at, what="coronagraphs")
+        check_stamps(a.built_at, b.built_at, what="coronagraphs")
 
 
 def test_built_at_is_static_and_survives_numerical_updates(stamp_package):
