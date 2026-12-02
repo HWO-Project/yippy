@@ -74,17 +74,17 @@ def stamp_package(tmp_path):
 
 
 def test_built_at_distinguishes_missing_jitter_from_zero(stamp_package):
-    """An omitted card and a written zero give exact, distinct strings."""
+    """An omitted card is a known absent fact; a written zero is a known value."""
     missing = stamp_package("missing", stellar_intensity={"JITTER": None}).prepare()
     zero = stamp_package(
         "zero", stellar_intensity={"JITTER": (0, "RMS jitter per axis in mas")}
     ).prepare()
     label = "stellar.jitter_mas"
-    assert dict(missing.built_at)[label] == "unknown"
+    assert dict(missing.built_at)[label] == "absent"
     assert dict(zero.built_at)[label] == "f64:0x0.0p+0"
     comparison = compare_stamps(missing.built_at, zero.built_at)
-    assert label in comparison.unverified
-    assert label not in comparison.matched
+    assert label in {row[0] for row in comparison.mismatched}
+    assert label not in comparison.unverified
 
 
 def test_built_at_normalizes_declared_units(stamp_package, caplog):
@@ -125,8 +125,8 @@ def test_built_at_normalizes_declared_units(stamp_package, caplog):
     )
 
 
-def test_built_at_records_unknown_pupil(stamp_package):
-    """Absent pupil cards give exact unknowns while pupil still requires them."""
+def test_built_at_records_absent_pupil(stamp_package):
+    """Absent pupil cards are known absent facts while pupil still requires them."""
     products = {
         "stellar": "stellar_intensity",
         "offaxis": "offaxis_psfs",
@@ -138,8 +138,8 @@ def test_built_at_records_unknown_pupil(stamp_package):
     ).prepare()
     stamps = dict(no_optional.built_at)
     for prefix in products:
-        assert stamps[f"{prefix}.pupil_inscribed_m"] == "unknown"
-        assert stamps[f"{prefix}.pupil_obscured"] == "unknown"
+        assert stamps[f"{prefix}.pupil_inscribed_m"] == "absent"
+        assert stamps[f"{prefix}.pupil_obscured"] == "absent"
     with pytest.raises(ValueError, match="metadata is missing diameter_inscribed"):
         _ = no_optional.pupil
 
@@ -152,9 +152,9 @@ def test_built_at_records_unknown_pupil(stamp_package):
         stamps = dict(
             coronagraph_module._product_stamps(getattr(missing.header, product))
         )
-        assert stamps["pupil_diameter_m"] == "unknown"
-        assert stamps["pupil_inscribed_m"] == "unknown"
-        assert stamps["pupil_obscured"] == "unknown"
+        assert stamps["pupil_diameter_m"] == "absent"
+        assert stamps["pupil_inscribed_m"] == "absent"
+        assert stamps["pupil_obscured"] == "absent"
     with pytest.raises(ValueError, match="D is required to build a pixel grid"):
         missing.prepare()
 
@@ -251,8 +251,9 @@ def test_built_at_keeps_the_full_native_source_digest(stamp_package):
     assert len(package.source.digest) == 64
     assert stamps["source"] == f"sha256:{package.source.digest}"
     assert stamps["producer"] == "str:yippy.Coronagraph"
-    assert stamps["product_id"] == "unknown"
-    assert stamps["pupil_id"] == "unknown"
+    assert "unknown" not in stamps.values()
+    assert stamps["product_id"] == "absent"
+    assert stamps["pupil_id"] == "absent"
     assert {
         key: value for key, value in stamps.items() if key.startswith("stellar.")
     } == {
@@ -268,7 +269,7 @@ def test_built_at_keeps_the_full_native_source_digest(stamp_package):
         "stellar.pupil_diameter_m": "f64:0x1.8000000000000p+2",
         "stellar.pupil_inscribed_m": "f64:0x1.4000000000000p+2",
         "stellar.pupil_obscured": "f64:0x0.0p+0",
-        "stellar.pupil_id": "unknown",
+        "stellar.pupil_id": "absent",
     }
 
 
@@ -801,7 +802,7 @@ def test_pupil_id_resolution_order(stamp_package, cards, keyword, expected):
     assert model.pupil_id == expected
     assert model.pupil.pupil_id == expected
     assert dict(model.built_at)["pupil_id"] == (
-        "unknown" if expected is None else f"str:{expected}"
+        "absent" if expected is None else f"str:{expected}"
     )
 
 
@@ -846,9 +847,9 @@ def test_pupil_id_agreement_across_products(stamp_package, tmp_path):
     model = one.prepare()
     for built in (two, model):
         assert built.pupil_id is None
-        assert dict(built.built_at)["pupil_id"] == "unknown"
+        assert dict(built.built_at)["pupil_id"] == "absent"
     assert dict(model.built_at)["stellar.pupil_id"] == "str:A"
-    assert dict(model.built_at)["offaxis.pupil_id"] == "unknown"
+    assert dict(model.built_at)["offaxis.pupil_id"] == "absent"
     copied = open_yip(write_yip(tmp_path / "copy", one))
     assert copied.prepare().pupil_id is None
     assert dict(copied.prepare().built_at)["stellar.pupil_id"] == "str:A"
@@ -882,7 +883,7 @@ def test_pupil_id_stamps_and_writer_round_trip(stamp_package, tmp_path):
         assert stamps[f"{prefix}.pupil_id"] == "str:A"
     assert stamps["producer_version"] == f"str:{yippy_version}"
     undeclared = dict(stamp_package("plain").prepare().built_at)
-    assert undeclared["stellar.pupil_id"] == "unknown"
+    assert undeclared["stellar.pupil_id"] == "absent"
     copied = open_yip(write_yip(tmp_path / "copy", package))
     assert copied.fits_header("sky_transmission")["PUPIL_ID"] == "A"
     assert copied.prepare().pupil_id == "A"
