@@ -90,7 +90,7 @@ Two deliveries now compare as follows:
 - Two that both omit the card agree on `absent`.
 
 A read that checks a product against its owner (`hwoutils.provenance.check_stamps`)
-therefore raises `StampMismatchError` for a pair that differs only in an undeclared
+therefore raises `hwoutils.provenance.StampMismatchError` for a pair that differs only in an undeclared
 versus a declared fact, where it used to report that label as unverified. A
 product stored before this change carries `unknown` for these facts and is
 unverified against a new one; prepare the coronagraph again to refresh it.
