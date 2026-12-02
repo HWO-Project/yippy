@@ -1,7 +1,8 @@
 # Moving from 4.0 to 5.0
 
-yippy 5.0 has two breaking changes: `Coronagraph.primary` is renamed
-`Coronagraph.pupil`, and the sinc admission declarations are static host tables.
+yippy 5.0 has three breaking changes: `Coronagraph.primary` is renamed
+`Coronagraph.pupil`, the sinc admission declarations are static host tables, and a
+declaration a delivery does not make stamps `absent` rather than `unknown`.
 
 ## `Coronagraph.primary` is `Coronagraph.pupil`
 
@@ -73,3 +74,23 @@ normalization = Normalization(
 normalization = replace(normalization, photon_conversion=np.array([4.0, 6.0]))
 conversion = np.asarray(normalization.photon_conversion)  # float64 on the host
 ```
+
+## An undeclared header fact stamps `absent`
+
+In `Coronagraph.built_at`, a design, jitter, wavefront error, Zernike, pupil
+geometry, pupil identifier or product ID that the delivery does not declare is the
+known fact `absent`. Before, it was `unknown`. Only a declaration that exists but
+cannot be read (an unconvertible unit, a NaN value) is still `unknown`.
+
+Two deliveries now compare as follows:
+
+- One that omits a card and one that writes a value for it **mismatch**, and
+  `compare_stamps` lists the label under `mismatched`. Before, the label was
+  `unverified`. A written zero is a value, so it also mismatches an omitted card.
+- Two that both omit the card agree on `absent`.
+
+A read that checks a product against its owner (`hwoutils.provenance.check_stamps`)
+therefore raises `StampMismatchError` for a pair that differs only in an undeclared
+versus a declared fact, where it used to report that label as unverified. A
+product stored before this change carries `unknown` for these facts and is
+unverified against a new one; prepare the coronagraph again to refresh it.

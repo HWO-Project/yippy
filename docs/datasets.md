@@ -222,8 +222,11 @@ pixel scale, ...) lives in each YIP's FITS headers, not in the catalog.
 selected product ID, when present. Its `stellar.`, `offaxis.` and `sky.` labels
 record each product's design, native frame, jitter in milliarcseconds, wavefront
 error in picometers, pupil geometry and declared pupil identifier. `producer_version`
-records the yippy release that built it. Absent or unconvertible declarations
-are `unknown`. An explicit zero for jitter or wavefront error is a known value.
+records the yippy release that built it. A declaration the delivery does not
+make (no card, no manifest key) is `absent`: a known fact that the product has no
+such value. A declaration that exists but cannot be read, an unconvertible unit or
+a NaN value, is `unknown`. An explicit zero for jitter or wavefront error is a known
+value, different from `absent`.
 
 Use `compare_stamps` to check which build facts agree, which differ and which
 could not be verified. The stamps describe the delivery at build time. Changing
