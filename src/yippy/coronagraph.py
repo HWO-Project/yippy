@@ -17,6 +17,7 @@ from hwoutils.leaves import is_traced
 from hwoutils.memory import DEFAULT_MAX_BYTES, admit
 from hwoutils.precision import float_dtype, like
 from hwoutils.provenance import (
+    ABSENT,
     Digest,
     Stamps,
     build_stamps,
@@ -117,9 +118,12 @@ def _declared_band(offaxis_header, stellar_header):
 def _product_stamps(header: HeaderData) -> Stamps:
     """Capture the native header facts in the units named by their labels."""
 
+    def declared(value):
+        return ABSENT if value is None else value
+
     def value_in(quantity, unit):
         if quantity is None:
-            return None
+            return ABSENT
         try:
             value = float(quantity.to_value(unit))
         except UnitConversionError:
@@ -127,19 +131,21 @@ def _product_stamps(header: HeaderData) -> Stamps:
         return None if math.isnan(value) else value
 
     return build_stamps(
-        design=header.design or None,
-        zernike=header.zernike or None,
+        design=declared(header.design or None),
+        zernike=declared(header.zernike or None),
         sample_kind=header.sample_kind,
         diameter_convention=header.diameter_convention,
         coordinate_model=header.coordinate_model,
-        pixscale_lod=None if header.pixscale is None else float(header.pixscale.value),
+        pixscale_lod=declared(
+            None if header.pixscale is None else float(header.pixscale.value)
+        ),
         shape=(header.naxis2, header.naxis1),
         jitter_mas=value_in(header.jitter, "mas"),
         wfe_pm=value_in(header.wfe, "pm"),
         pupil_diameter_m=value_in(header.diameter, "m"),
         pupil_inscribed_m=value_in(header.diameter_inscribed, "m"),
-        pupil_obscured=header.obscured,
-        pupil_id=header.pupil_id,
+        pupil_obscured=declared(header.obscured),
+        pupil_id=declared(header.pupil_id),
     )
 
 
@@ -329,9 +335,9 @@ class Coronagraph(AbstractTableCoronagraph):
             build_stamps(
                 producer="yippy.Coronagraph",
                 producer_version=__version__,
-                pupil_id=self._pupil_id,
+                pupil_id=ABSENT if self._pupil_id is None else self._pupil_id,
                 source=Digest(package.source.digest),
-                product_id=package.product_id,
+                product_id=ABSENT if package.product_id is None else package.product_id,
             ),
             prefix_stamps("stellar", _product_stamps(headers.stellar_intensity)),
             prefix_stamps("offaxis", _product_stamps(headers.offaxis_psfs)),
