@@ -115,24 +115,6 @@ class BoundKind(IntEnum):
     FINITE_MODEL = 2
 
 
-class LedgerEvidence(IntEnum):
-    """Evidence categories for individual error terms.
-
-    Attributes:
-        UNKNOWN: The term is unknown.
-        EMPIRICAL: The term rests on empirical checks.
-        DECLARED: The term is declared by the delivery.
-        CONDITIONAL_BOUND: The term has a bound conditional on premises.
-        VERIFIED_BOUND: The term has a verified bound.
-    """
-
-    UNKNOWN = 0
-    EMPIRICAL = 1
-    DECLARED = 2
-    CONDITIONAL_BOUND = 3
-    VERIFIED_BOUND = 4
-
-
 def reason_names(bits):
     """Decode accumulated reason masks in stable bit order.
 
@@ -341,7 +323,8 @@ class Ledger(eqx.Module):
     Attributes:
         bound: Error bound per term, shape (n_terms,), in delivered max-pixel
             intensity units.
-        evidence: LedgerEvidence category per term, shape (n_terms,).
+        evidence: Evidence code per term, shape (n_terms,); every term is
+            unknown (0) in the current error model.
         applicable: Whether each term applies, shape (n_terms,).
         term_ids: Names of the terms, length n_terms.
         target_id: Identifier of the error target.

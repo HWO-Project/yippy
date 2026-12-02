@@ -17,7 +17,7 @@ from yippy.sinc.domain import coverage
 from yippy.sinc.evidence import BoundKind, Reason, Status
 from yippy.sinc.geometry import origin_xy, source_grid
 from yippy.sinc.grid import CheckSet
-from yippy.sinc.kernel import PrefilteredKernelProfile, bump_stencil
+from yippy.sinc.kernel import PrefilteredKernelProfile, bump, flush_subnormal
 from yippy.sinc.prefilter import (
     build_coefficients,
     bump_transform,
@@ -197,6 +197,17 @@ def test_covered_interval_endpoints(taps, reflected):
         for query in ([value, middle], [middle, value]):
             covered = coverage(jnp.array(query), lattice, reflected, profile)
             assert bool(covered) is expected, (value, query)
+
+
+def bump_stencil(query, origin, spacing, profile, beta, scale):
+    """Signed int32 taps and bump weights divided by ``scale`` for one query."""
+    query = flush_subnormal(query)
+    start = profile.stencil_start(query, origin, spacing).astype(jnp.int32)
+    taps = start[:, None] + jnp.arange(profile.taps, dtype=jnp.int32)
+    phase = (query - origin) / spacing
+    return taps, bump(phase[:, None] - taps, profile.taps, beta[:, None]) / scale[
+        :, None
+    ]
 
 
 @pytest.mark.float64_only(reason="Float64 stencil switch-point neighbors")

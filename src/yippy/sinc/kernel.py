@@ -463,32 +463,6 @@ def bump(argument, taps, beta):
     )
 
 
-def bump_stencil(query, origin, spacing, profile, beta, scale):
-    """Return signed int32 taps and bump weights for a prevalidated query.
-
-    ``beta`` and ``scale`` are the per-axis shape and normalization of the design
-    that built the coefficients; the weights are bump / scale.
-
-    Args:
-        query: Query coordinates, one per axis, in the unit of ``origin``.
-        origin: Coordinate of node zero, per axis.
-        spacing: Node spacing, per axis, in the unit of ``origin``.
-        profile: The prefiltered kernel profile that selects the taps.
-        beta: Per-axis Kaiser-Bessel shape parameter, shape (n_axes,).
-        scale: Per-axis normalization, shape (n_axes,).
-
-    Returns:
-        A tuple ``(taps, weights)``, each of shape (n_axes, profile.taps): the
-        node indices and the bump weights divided by ``scale``.
-    """
-    query = flush_subnormal(query)
-    start = profile.stencil_start(query, origin, spacing).astype(jnp.int32)
-    taps = start[:, None] + jnp.arange(profile.taps, dtype=jnp.int32)
-    phase = (query - origin) / spacing
-    value = bump(phase[:, None] - taps, profile.taps, beta[:, None])
-    return taps, value / scale[:, None]
-
-
 class Stencil(eqx.Module):
     """The taps of one read: per-axis nodes, weights and storage validity.
 

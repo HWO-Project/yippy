@@ -94,3 +94,15 @@ therefore raises `hwoutils.provenance.StampMismatchError` for a pair that differ
 versus a declared fact, where it used to report that label as unverified. A
 product stored before this change carries `unknown` for these facts and is
 unverified against a new one; prepare the coronagraph again to refresh it.
+
+## Two unused sinc helpers are removed
+
+`yippy.sinc.evidence.LedgerEvidence` is removed. It named the evidence codes of the
+`Ledger.evidence` array, which holds zero (unknown) for every term of the current
+error model, so no code read the names. Compare the array with `0` instead.
+
+`yippy.sinc.kernel.bump_stencil` is removed. It returned the node indices and bump
+weights of one query, and the readers form them inline. For the node indices call
+`PrefilteredKernelProfile.stencil_start(query, origin, spacing)`, and for the weights
+evaluate `yippy.sinc.kernel.bump(phase - taps, profile.taps, beta)` and divide by the
+design scale. Calling either removed name raises `AttributeError` or `ImportError`.
